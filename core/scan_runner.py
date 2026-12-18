@@ -1,5 +1,5 @@
 import asyncio
-from core.database import save_scan, save_links
+from core.database import save_scan, save_links, get_last_geolocation
 from core.logger import get_logger
 from core.security import check_host
 from main import analyze
@@ -27,7 +27,8 @@ async def scan_one_site(url, site_id):
         if host_state == "unresolved":
             scan_data = dns_failed_scan(url)
         else:
-            scan_data = await analyze(url)
+            known_geo = await asyncio.to_thread(get_last_geolocation, site_id)
+            scan_data = await analyze(url, known_geo)
 
         save_result = await asyncio.to_thread(save_scan, url, scan_data, site_id)
 

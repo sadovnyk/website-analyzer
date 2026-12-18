@@ -8,7 +8,7 @@ from core.database import get_sites,count_sites,add_site_db,get_site,get_chart_s
 from core.scan_runner import scan_one_site
 from starlette.responses import RedirectResponse
 from urllib.parse import quote, urlparse
-from web.errors import get_user_message
+from web.errors import get_user_message, get_scan_message
 from core.security import get_normalized_url
 
 max_total_scan_links = 50
@@ -55,6 +55,7 @@ class CachedStaticFiles(StaticFiles):
 
 templates = Jinja2Templates(directory="web/templates")
 templates.env.globals["static_url"] = static_url
+templates.env.globals["scan_message"] = get_scan_message
 app.mount("/static", CachedStaticFiles(directory=STATIC_DIR), name="static")
 @app.get("/")
 async def root(request: Request):

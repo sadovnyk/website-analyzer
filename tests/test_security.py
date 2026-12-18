@@ -455,3 +455,21 @@ async def test_get_geolocation_uses_timeout(fake_http):
 
     (_, kwargs) = fake_http.session_class.call_args
     assert kwargs["timeout"].total == 5
+
+
+async def test_get_geolocation_reports_rate_limit(fake_http):
+    fake_http.get("https://ipinfo.io/8.8.8.8/json", status=429,
+                  json_data={"status": 429, "error": {"title": "Rate limit hit", "message": "Sign up at ipinfo.io"}})
+
+    result = await get_geolocation("8.8.8.8")
+
+    assert result == {"country": None, "city": None, "org": None, "error": "geolocation_rate_limited"}
+
+
+async def test_get_geolocation_reports_error_in_json_body(fake_http):
+    fake_http.get("https://ipinfo.io/8.8.8.8/json", json_data={"error": {"title": "Wrong ip"}})
+
+    result = await get_geolocation("8.8.8.8")
+
+    assert result["error"] == "failed_to_fetch_geolocation"
+    assert result["country"] is None

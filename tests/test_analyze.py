@@ -55,3 +55,27 @@ async def test_analyze_number_of_links_is_none_when_links_check_failed(fake_http
     assert result["links"]["error"] == "client_error"
     assert result["status"]["error"] == "client_error"
     assert fake_http.requested("GET") == [URL]
+
+
+async def test_analyze_reuses_known_geolocation_when_ip_is_unchanged(fake_http):
+    known = {"ip": "1.2.3.4", "country": "UA", "city": "Kyiv", "org": "Org"}
+
+    with patch("main.get_ip", return_value="1.2.3.4"), \
+         patch("main.certificate", return_value=CERT), \
+         patch("main.get_geolocation", new=AsyncMock()) as mock_geo:
+        result = await main.analyze(URL, known_geo=known)
+
+    mock_geo.assert_not_awaited()
+    assert result["geo"] == {"country": "UA", "city": "Kyiv", "org": "Org", "error": None}
+
+
+async def test_analyze_looks_up_geolocation_when_ip_changed(fake_http):
+    known = {"ip": "1.2.3.4", "country": "UA", "city": "Kyiv", "org": "Org"}
+
+    with patch("main.get_ip", return_value="5.6.7.8"), \
+         patch("main.certificate", return_value=CERT), \
+         patch("main.get_geolocation", new=AsyncMock(return_value=GEO)) as mock_geo:
+        result = await main.analyze(URL, known_geo=known)
+
+    mock_geo.assert_awaited_once_with("5.6.7.8")
+    assert result["geo"] == GEO

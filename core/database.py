@@ -283,6 +283,33 @@ def get_site(site_id):
     return access
 
 
+def get_last_geolocation(site_id):
+    """The latest successful geolocation of a site: {"ip", "country", "city", "org"}, or None.
+
+    A site's IP rarely changes, so a scan can reuse this instead of asking ipinfo.io again
+    (its free tier is rate limited). Rows without country and city are skipped: they come from
+    rate-limited lookups that were saved without an error before this was checked.
+    """
+    connection = None
+    try:
+        connection = get_connection()
+        with connection.cursor(pymysql.cursors.DictCursor) as cursor:
+            cursor.execute(
+                "SELECT ip, country, city, org FROM scans "
+                "WHERE site_id = %s AND ip IS NOT NULL AND geo_error IS NULL "
+                "AND (country IS NOT NULL OR city IS NOT NULL) "
+                "ORDER BY id DESC LIMIT 1",
+                (site_id,)
+            )
+            return cursor.fetchone()
+    except Exception as e:
+        logger.error(f"get_last_geolocation failed: {e!r}")
+        return None
+    finally:
+        if connection:
+            connection.close()
+
+
 def get_chart_series(site_id, limit=SITE_DETAILS_MAX_SCANS):
     """The latest scans of a site, newest first, with only the fields the charts need."""
     access = {

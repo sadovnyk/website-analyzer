@@ -698,3 +698,26 @@ def test_get_sites_is_pinned_false_by_default(mock_get_connection):
     result = database.get_sites()
 
     assert result["result"][0]["is_pinned"] is False
+
+def test_get_last_geolocation_returns_latest_successful_lookup(mock_connection, mock_cursor):
+    row = {"ip": "1.2.3.4", "country": "UA", "city": "Kyiv", "org": "Org"}
+    mock_cursor.fetchone.return_value = row
+
+    with patch("core.database.get_connection", return_value=mock_connection):
+        result = database.get_last_geolocation(7)
+
+    assert result == row
+    query, values = mock_cursor.execute.call_args.args
+    assert "geo_error IS NULL" in query
+    assert "country IS NOT NULL OR city IS NOT NULL" in query
+    assert "ORDER BY id DESC LIMIT 1" in query
+    assert values == (7,)
+    mock_connection.close.assert_called_once()
+
+
+def test_get_last_geolocation_returns_none_on_db_error(mock_connection, mock_cursor):
+    mock_cursor.execute.side_effect = Exception("boom")
+
+    with patch("core.database.get_connection", return_value=mock_connection):
+        assert database.get_last_geolocation(7) is None
+    mock_connection.close.assert_called_once()

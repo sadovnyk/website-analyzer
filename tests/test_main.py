@@ -671,3 +671,39 @@ def test_site_detail_chart_query_error_renders_error_banner():
 
     assert response.status_code == 200
     assert "error-banner" in response.text
+
+
+def test_site_detail_shows_readable_geolocation_error():
+    scans = [_scan(1, status_code=200, duration_ms=10, ip="1.2.3.4", geo_error="geolocation_rate_limited")]
+    with site_page(_detail(scans)):
+        html = client.get("/site/5").text
+
+    assert "Location lookup is temporarily unavailable (rate limit)." in html
+    assert "geolocation_rate_limited" not in html
+
+
+def test_site_detail_shows_readable_scan_errors():
+    scans = [_scan(1, status_error="dns_failed", cert_error="ssl_error", links_error="timeout")]
+    with site_page(_detail(scans)):
+        html = client.get("/site/5").text
+
+    assert "The domain name could not be resolved." in html
+    assert "The secure connection (SSL/TLS) could not be established." in html
+    assert "The site did not respond in time." in html
+    assert ">dns_failed<" not in html and ">ssl_error<" not in html
+
+
+def test_site_detail_shows_free_text_links_error_as_is():
+    message = "Unable to check links — the page returned status code 404"
+    scans = [_scan(1, status_code=404, links_error=message)]
+    with site_page(_detail(scans)):
+        html = client.get("/site/5").text
+
+    assert message in html
+
+
+def test_get_scan_message_translates_codes_and_keeps_other_text():
+    from web.errors import get_scan_message
+
+    assert get_scan_message("connection_error") == "Could not connect to the site."
+    assert get_scan_message("some_old_code") == "some_old_code"

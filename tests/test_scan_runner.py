@@ -1,7 +1,16 @@
 import threading
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from core.scan_runner import scan_one_site
+
+
+@pytest.fixture(autouse=True)
+def no_known_geo():
+    """scan_one_site looks up the site's last geolocation in MySQL; keep tests away from the DB."""
+    with patch("core.scan_runner.get_last_geolocation", return_value=None) as mock:
+        yield mock
 
 
 def make_scan_data():
@@ -34,7 +43,7 @@ async def test_scan_one_site_success():
 
         await scan_one_site("https://example.com", site_id=1)
 
-        mock_analyze.assert_awaited_once_with("https://example.com")
+        mock_analyze.assert_awaited_once_with("https://example.com", None)
         mock_save_scan.assert_called_once_with("https://example.com", fake_scan_data, 1)
         mock_save_links.assert_called_once_with(42, fake_scan_data["links"])
         mock_logger.error.assert_not_called()
@@ -126,3 +135,16 @@ async def test_scan_one_site_does_not_run_blocking_db_calls_on_the_event_loop():
 
     assert len(threads) == 2
     assert all(t is not threading.main_thread() for t in threads)
+
+
+async def test_scan_one_site_passes_last_known_geolocation_to_analyze(no_known_geo):
+    known = {"ip": "1.2.3.4", "country": "UA", "city": "Kyiv", "org": "Org"}
+    no_known_geo.return_value = known
+
+    with patch("core.scan_runner.analyze", new=AsyncMock(return_value=make_scan_data())) as mock_analyze, \
+         patch("core.scan_runner.save_scan", return_value={"success": True, "scan_id": 1, "error": None}), \
+         patch("core.scan_runner.save_links", return_value={"success": True, "scan_id": 1, "error": None}):
+        await scan_one_site("https://example.com", site_id=7)
+
+    no_known_geo.assert_called_once_with(7)
+    mock_analyze.assert_awaited_once_with("https://example.com", known)

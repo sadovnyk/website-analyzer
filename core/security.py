@@ -159,7 +159,17 @@ async def get_geolocation(ip):
         timeout = aiohttp.ClientTimeout(total=GEOLOCATION_TIMEOUT_SECONDS)
         async with aiohttp.ClientSession(headers=HEADERS, timeout=timeout) as session:
             async with session.get(url) as response:
+                # ipinfo answers errors (e.g. 429 "Rate limit hit") with JSON too, so check the status first
+                if response.status == 429:
+                    access["error"] = "geolocation_rate_limited"
+                    return access
+                if response.status != 200:
+                    access["error"] = "failed_to_fetch_geolocation"
+                    return access
                 data = await response.json()
+                if "error" in data:
+                    access["error"] = "failed_to_fetch_geolocation"
+                    return access
                 access["country"] = data.get("country", None)
                 access["city"] = data.get("city", None)
                 access["org"] = data.get("org", None)
