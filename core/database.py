@@ -27,6 +27,9 @@ def get_connection():
 
 max_active_scan_links = 5
 MONGO_TIMEOUT_MS = 5000
+# The site page shows only the latest scans: the scheduler adds ~100 scans a day per site,
+# and loading the whole history (plus its broken links from Mongo) slows the page down over time.
+SITE_DETAILS_MAX_SCANS = 200
 
 def _cut(value, limit):
     return value[:limit] if isinstance(value, str) else value
@@ -226,8 +229,9 @@ def get_site_details(site_id):
                              LEFT JOIN scans ON sites.id = scans.site_id
                     WHERE sites.id = %s
                     ORDER BY scans.id DESC
+                    LIMIT %s
                     """
-            values = (site_id,)
+            values = (site_id, SITE_DETAILS_MAX_SCANS)
             cursor.execute(query, values)
             rows = cursor.fetchall()
 

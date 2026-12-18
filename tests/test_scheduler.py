@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 from scheduler import run_schedule
@@ -25,7 +26,7 @@ async def test_run_schedule_scans_all_active_sites():
         mock_scan_one_site.assert_any_await("https://b.com", 2)
 
 
-async def test_run_schedule_scans_sites_sequentially_in_order():
+async def test_run_schedule_starts_scans_in_order():
     active_sites = {
         "success": True, "error": None,
         "result": [{"id": 1, "url": "https://a.com"}, {"id": 2, "url": "https://b.com"}],
@@ -118,3 +119,25 @@ async def test_run_schedule_continues_scanning_remaining_sites_if_one_scan_raise
     mock_logger.error.assert_called_once()
     assert "https://a.com" in mock_logger.error.call_args.args[0]
     assert "boom" in mock_logger.error.call_args.args[0]
+
+
+async def test_run_schedule_scans_sites_concurrently():
+    active_sites = {
+        "success": True, "error": None,
+        "result": [{"id": i, "url": f"https://site{i}.com"} for i in range(3)],
+    }
+    running = 0
+    max_running = 0
+
+    async def slow_scan(url, site_id):
+        nonlocal running, max_running
+        running += 1
+        max_running = max(max_running, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+
+    with patch("scheduler.get_sites", return_value=active_sites), \
+         patch("scheduler.scan_one_site", side_effect=slow_scan):
+        await run_schedule()
+
+    assert max_running == 3

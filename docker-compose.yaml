@@ -1,6 +1,6 @@
 services:
   mysql:
-    image: mysql:latest
+    image: mysql:9.7
     container_name: analyzer-mysql
     restart: always
     environment:
@@ -20,7 +20,7 @@ services:
       retries: 20
       start_period: 10s
   mongodb:
-    image: mongo:latest
+    image: mongo:9.0
     container_name: analyzer-mongodb
     restart: always
     environment:

@@ -8,8 +8,8 @@ Docker.
 
 - **Dashboard** — list of tracked sites with the latest HTTP status and page title; search by URL, filter by
   Active/Paused; sites can be pinned, paused/resumed or deleted.
-- **Site details** — full scan history with charts of uptime and response time (expandable), plus the list of broken
-  links per scan.
+- **Site details** — scan history (the latest 200 scans) with charts of uptime and response time (expandable), plus the
+  list of broken links per scan.
 - **Website info** — page title, meta description and response time (ping).
 - **IP & geolocation** — resolves the domain to an IP and looks up country, city and hosting organization.
 - **SSL certificate check** — validity and number of days until expiry.
@@ -136,8 +136,8 @@ Open http://127.0.0.1:8000, add a website — it is scanned immediately in the b
 ### Scheduled scans
 
 The `scheduler` container runs `scripts/run_scheduler.sh`: it scans every active site, sleeps for
-`SCHEDULER_INTERVAL_SECONDS`, and repeats. Sites are scanned one after another; a failure on one site does not stop the
-others.
+`SCHEDULER_INTERVAL_SECONDS`, and repeats. Active sites are scanned concurrently; a failure on one site does not stop
+the others.
 
 To change the interval, edit `SCHEDULER_INTERVAL_SECONDS` in `.env` and recreate only the scheduler container (a plain
 `docker compose restart` does **not** reload `.env`):

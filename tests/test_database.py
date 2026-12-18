@@ -283,6 +283,9 @@ def test_get_site_details_success(mock_connection, mock_cursor, mock_mongo_colle
     assert result["scans"][0]["broken_links"] == ["http://x.com"]
     collection.find.assert_called_once_with({"my_sql_scan_id": {"$in": [100]}})
     mock_connection.close.assert_called_once()
+    query, values = mock_cursor.execute.call_args.args
+    assert "LIMIT %s" in query
+    assert values == (1, database.SITE_DETAILS_MAX_SCANS)
 
 
 def test_get_site_details_site_not_found(mock_connection, mock_cursor):

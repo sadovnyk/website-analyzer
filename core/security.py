@@ -1,3 +1,4 @@
+import asyncio
 import socket
 import ssl
 import ipaddress
@@ -55,6 +56,29 @@ def is_safe_host(url):
         return False
 
     return all(_is_public_ip(ip) for ip in ips)
+
+
+class HostSafetyCache:
+    """Per-scan cache of is_safe_host results, keyed by hostname.
+
+    One scan checks up to 200 links that mostly share a few hosts; without the cache every
+    link (and every redirect hop) does its own DNS lookup in the thread pool. Concurrent
+    lookups for the same host share one in-flight task. Create a new cache for each scan so
+    results never outlive it (DNS answers can change between scans).
+    """
+
+    def __init__(self):
+        self._tasks = {}
+
+    async def is_safe(self, url):
+        host = urlparse(url).hostname
+        if not host:
+            return False
+        task = self._tasks.get(host)
+        if task is None:
+            task = asyncio.ensure_future(asyncio.to_thread(is_safe_host, url))
+            self._tasks[host] = task
+        return await task
 
 
 def check_host(url):
