@@ -6,4 +6,3 @@ mysql_data/
 mongodb_data/
 logs/
 .env
-.mcp.json

@@ -6,3 +6,4 @@ __pycache__/
 logs/cron.log
 mysql_data/
 mongodb_data/
+.mcp.json
