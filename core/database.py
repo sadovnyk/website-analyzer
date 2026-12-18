@@ -1,7 +1,9 @@
 from dotenv import load_dotenv
 import os
+import threading
 import pymysql
 import pymongo
+from dbutils.pooled_db import PooledDB
 from core.logger import get_logger
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 from urllib.parse import urlparse
@@ -15,7 +17,7 @@ logger = get_logger(__name__)
     retry=retry_if_exception_type(pymysql.err.OperationalError),
     reraise=True
 )
-def get_connection():
+def _new_connection():
     return pymysql.connect(
         port=int(os.environ.get("DB_PORT")),
         host=os.environ.get("DB_HOST"),
@@ -24,6 +26,38 @@ def get_connection():
         database=os.environ.get("DB_NAME"),
         charset="utf8mb4",connect_timeout=5
     )
+
+_new_connection.dbapi = pymysql   # lets DBUtils check the driver's thread safety
+
+MYSQL_POOL_MAX_IDLE = 5
+_mysql_pool = None
+_mongo_client = None
+_clients_lock = threading.Lock()
+
+
+def get_connection():
+    """A MySQL connection from a shared pool instead of a new TCP connection per call.
+
+    Use it as before: connection.close() returns it to the pool (rolling back any open
+    transaction), and a dropped connection is re-opened when it is taken from the pool.
+    """
+    global _mysql_pool
+    if _mysql_pool is None:
+        with _clients_lock:
+            if _mysql_pool is None:
+                _mysql_pool = PooledDB(_new_connection, maxcached=MYSQL_POOL_MAX_IDLE, ping=1)
+    return _mysql_pool.connection()
+
+
+def get_mongo_client():
+    """One MongoClient per process: it keeps its own connection pool and is thread-safe."""
+    global _mongo_client
+    if _mongo_client is None:
+        with _clients_lock:
+            if _mongo_client is None:
+                _mongo_client = pymongo.MongoClient(os.environ.get("MONGO_URI"),
+                                                    serverSelectionTimeoutMS=MONGO_TIMEOUT_MS)
+    return _mongo_client
 
 max_active_scan_links = 5
 MONGO_TIMEOUT_MS = 5000
@@ -97,11 +131,11 @@ def save_links(scan_id,links_data):
     }
 
     try:
-        with pymongo.MongoClient(os.environ.get("MONGO_URI"), serverSelectionTimeoutMS=MONGO_TIMEOUT_MS) as client:
-            db = os.environ.get("MONGO_DB")
-            collection = os.environ.get("MONGO_CL")
-            client[db][collection].insert_one(my_document)
-            access["success"] = True
+        client = get_mongo_client()
+        db = os.environ.get("MONGO_DB")
+        collection = os.environ.get("MONGO_CL")
+        client[db][collection].insert_one(my_document)
+        access["success"] = True
     except Exception as e:
         logger.error(f"Mongo insert failed for scan_id={scan_id}: {e}")
         access["error"] = "db_insert_failed"
@@ -156,6 +190,32 @@ def get_sites(only_active = False):
     except Exception as e:
         access["error"] = "db_select_failed"
         logger.error(f"get_sites failed: {e!r}")
+    finally:
+        if connection:
+            connection.close()
+
+    return access
+
+def count_sites():
+    """Number of all and of active sites, for the limits checked before adding a site."""
+    access = {
+        "success": False,
+        "error": None,
+        "total": 0,
+        "active": 0
+    }
+    connection = None
+    try:
+        connection = get_connection()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*), COALESCE(SUM(is_active), 0) FROM sites")
+            total, active = cursor.fetchone()
+            access["total"] = int(total)
+            access["active"] = int(active)
+            access["success"] = True
+    except Exception as e:
+        access["error"] = "db_select_failed"
+        logger.error(f"count_sites failed: {e!r}")
     finally:
         if connection:
             connection.close()
@@ -283,13 +343,13 @@ def get_site_details(site_id):
 
     if scan_ids:
         try:
-            with pymongo.MongoClient(os.environ.get("MONGO_URI"), serverSelectionTimeoutMS=MONGO_TIMEOUT_MS) as client:
-                db = os.environ.get("MONGO_DB")
-                collection = os.environ.get("MONGO_CL")
-                mongo_results = client[db][collection].find({"my_sql_scan_id": {"$in": scan_ids}})
-                broken_links_map = {doc["my_sql_scan_id"]: doc.get("broken_links", []) for doc in mongo_results}
-                for scan in access["scans"]:
-                    scan["broken_links"] = broken_links_map.get(scan["scan_id"], [])
+            client = get_mongo_client()
+            db = os.environ.get("MONGO_DB")
+            collection = os.environ.get("MONGO_CL")
+            mongo_results = client[db][collection].find({"my_sql_scan_id": {"$in": scan_ids}})
+            broken_links_map = {doc["my_sql_scan_id"]: doc.get("broken_links", []) for doc in mongo_results}
+            for scan in access["scans"]:
+                scan["broken_links"] = broken_links_map.get(scan["scan_id"], [])
         except Exception:
             access["links_unavailable"] = True
 
@@ -340,8 +400,8 @@ def toggle_site_active(site_id):
 
             is_currently_active = row[0]
             if not is_currently_active:
-                all_active_sites = get_sites(only_active=True)
-                if len(all_active_sites["result"]) >= max_active_scan_links:
+                cursor.execute("SELECT COUNT(*) FROM sites WHERE is_active = TRUE")
+                if cursor.fetchone()[0] >= max_active_scan_links:
                     access["error"] = "total_active_links_reached"
                     return access
 
@@ -372,17 +432,16 @@ def check_mysql_connection():
     return True
 
 
+MONGO_HEALTH_TIMEOUT_S = 2
+
+
 def check_mongo_connection():
-    client = None
     try:
-        client = pymongo.MongoClient(os.environ.get("MONGO_URI"),serverSelectionTimeoutMS=2000)
-        client.admin.command('ping')
+        with pymongo.timeout(MONGO_HEALTH_TIMEOUT_S):   # don't wait the full MONGO_TIMEOUT_MS
+            get_mongo_client().admin.command('ping')
     except Exception:
         logger.warning("Mongo health check: connection failed")
         return False
-    finally:
-        if client:
-            client.close()
     return True
 
 def toggle_site_pin(site_id):

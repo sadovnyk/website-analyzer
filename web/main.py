@@ -1,13 +1,14 @@
 import asyncio
+import os
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 from fastapi import Request, BackgroundTasks, FastAPI, Form, Response, status
-from core.database import get_sites,add_site_db,get_site_details,delete_site,toggle_site_active,check_mysql_connection,check_mongo_connection, toggle_site_pin, max_active_scan_links
+from core.database import get_sites,count_sites,add_site_db,get_site_details,delete_site,toggle_site_active,check_mysql_connection,check_mongo_connection, toggle_site_pin, max_active_scan_links
 from core.scan_runner import scan_one_site
 from starlette.responses import RedirectResponse
 from urllib.parse import quote, urlparse
 from web.errors import get_user_message
-from core.security import get_normalized_url, is_safe_host
+from core.security import get_normalized_url
 
 max_total_scan_links = 50
 app = FastAPI()
@@ -20,8 +21,36 @@ async def block_cross_site_posts(request: Request, call_next):
             return Response("Cross-site request blocked", status_code=403)
     return await call_next(request)
 
+STATIC_DIR = "web/static"
+STATIC_MAX_AGE_SECONDS = 365 * 24 * 3600
+
+
+def static_url(path):
+    """URL of a static file with a version taken from its modification time and size.
+
+    The version changes whenever the file changes, so browsers can cache it for a long time
+    and still pick up a new version right away.
+    """
+    try:
+        st = os.stat(os.path.join(STATIC_DIR, path))
+        return f"/static/{path}?v={st.st_mtime_ns:x}{st.st_size:x}"
+    except OSError:
+        return f"/static/{path}"
+
+
+class CachedStaticFiles(StaticFiles):
+    """Versioned requests (?v=...) are cached by the browser; the rest are revalidated as before."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304) and b"v=" in scope.get("query_string", b""):
+            response.headers["Cache-Control"] = f"public, max-age={STATIC_MAX_AGE_SECONDS}, immutable"
+        return response
+
+
 templates = Jinja2Templates(directory="web/templates")
-app.mount("/static", StaticFiles(directory="web/static"), name="static")
+templates.env.globals["static_url"] = static_url
+app.mount("/static", CachedStaticFiles(directory=STATIC_DIR), name="static")
 @app.get("/")
 async def root(request: Request):
     result = await asyncio.to_thread(get_sites)
@@ -45,18 +74,14 @@ async def add_site_post(request: Request,background_tasks: BackgroundTasks,url: 
         error_message = dict_url["error"]
         return templates.TemplateResponse(request=request, name="add_site.html",
                                           context={"request": request, "error": get_user_message(error_message)})
+    # get_normalized_url has already checked the host with is_safe_host
     checked_url = dict_url["url"]
 
-    if not await asyncio.to_thread(is_safe_host, checked_url):
-        return templates.TemplateResponse(request=request, name="add_site.html",
-                                          context={"request": request, "error": get_user_message("unsafe_url")})
-
-    all_sites = await asyncio.to_thread(get_sites)
-    if len(all_sites["result"]) >= max_total_scan_links:
+    counts = await asyncio.to_thread(count_sites)
+    if counts["total"] >= max_total_scan_links:
         return templates.TemplateResponse(request=request, name="add_site.html",
                                           context={"request": request, "error": get_user_message("total_links_reached")})
-    active_sites = await asyncio.to_thread(get_sites, True)
-    if len(active_sites["result"]) >= max_active_scan_links:
+    if counts["active"] >= max_active_scan_links:
         return templates.TemplateResponse(request=request, name="add_site.html",
                                           context={"request": request, "error": get_user_message("total_active_links_reached")})
     result = await asyncio.to_thread(add_site_db, checked_url)

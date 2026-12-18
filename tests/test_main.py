@@ -8,12 +8,14 @@ from starlette.requests import Request
 client = TestClient(app)
 
 NO_SITES = {"success": True, "error": None, "result": []}
+NO_COUNTS = {"success": True, "error": None, "total": 0, "active": 0}
 
 
 @pytest.fixture
 def no_sites():
 
-    with patch("web.main.get_sites", return_value=NO_SITES) as mock:
+    with patch("web.main.get_sites", return_value=NO_SITES) as mock, \
+         patch("web.main.count_sites", return_value=NO_COUNTS):
         yield mock
 
 
@@ -349,9 +351,9 @@ def test_add_site_post_rejects_hostname_that_resolves_to_private_ip(mock_templat
 
 
 def test_add_site_post_blocks_when_total_site_limit_reached(mock_template_response):
-    all_sites = {"success": True, "error": None, "result": [{"id": i} for i in range(max_total_scan_links)]}
+    counts = {"success": True, "error": None, "total": max_total_scan_links, "active": 0}
 
-    with patch("web.main.get_sites", return_value=all_sites), \
+    with patch("web.main.count_sites", return_value=counts), \
          patch("web.main.add_site_db") as mock_add:
         response = client.post("/add-site", data={"url": "https://example.com"})
 
@@ -361,11 +363,9 @@ def test_add_site_post_blocks_when_total_site_limit_reached(mock_template_respon
 
 
 def test_add_site_post_blocks_when_active_site_limit_reached(mock_template_response):
-    def fake_get_sites(only_active=False):
-        count = max_active_scan_links if only_active else max_active_scan_links + 3
-        return {"success": True, "error": None, "result": [{"id": i} for i in range(count)]}
+    counts = {"success": True, "error": None, "total": max_active_scan_links + 3, "active": max_active_scan_links}
 
-    with patch("web.main.get_sites", side_effect=fake_get_sites), \
+    with patch("web.main.count_sites", return_value=counts), \
          patch("web.main.add_site_db") as mock_add:
         response = client.post("/add-site", data={"url": "https://example.com"})
 
@@ -525,3 +525,46 @@ def test_add_site_page_renders_error_message():
     assert response.status_code == 200
     assert "Invalid website address." in response.text
 
+
+
+def test_pages_load_scripts_and_styles_from_versioned_local_static(no_sites):
+    html = client.get("/").text
+
+    assert "unpkg.com" not in html and "cdnjs" not in html
+    assert '/static/vendor/turbo.es2017-umd.js?v=' in html
+    assert '/static/app.css?v=' in html
+    assert '/static/page_reloader.js?v=' in html
+
+
+def test_site_detail_loads_chart_js_locally():
+    scans = [_scan(2, status_code=200, duration_ms=10), _scan(1, status_code=200, duration_ms=20)]
+    with patch("web.main.get_site_details", return_value=_detail(scans)):
+        html = client.get("/site/5").text
+
+    assert '/static/vendor/chart.umd.min.js?v=' in html
+
+
+def test_versioned_static_file_is_cached_long_term():
+    response = client.get("/static/app.css?v=abc")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+def test_unversioned_static_file_is_not_cached_long_term():
+    response = client.get("/static/app.css")
+
+    assert response.status_code == 200
+    assert "immutable" not in response.headers.get("cache-control", "")
+
+
+def test_static_url_version_changes_when_file_changes(tmp_path, monkeypatch):
+    import web.main as web_main
+    monkeypatch.setattr(web_main, "STATIC_DIR", str(tmp_path))
+    (tmp_path / "a.css").write_text("body{}")
+    first = web_main.static_url("a.css")
+    (tmp_path / "a.css").write_text("body{color:red}")
+
+    assert first.startswith("/static/a.css?v=")
+    assert web_main.static_url("a.css") != first
+    assert web_main.static_url("missing.css") == "/static/missing.css"

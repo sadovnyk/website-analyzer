@@ -24,9 +24,9 @@ Note: some websites (e.g., Wikipedia) block automated requests and return `403`;
 
 ## Technologies
 
-- Python 3.12, `asyncio`, `aiohttp`, `BeautifulSoup4`
-- FastAPI, Uvicorn, Jinja2 (web UI), Chart.js and Turbo (frontend)
-- MySQL (`PyMySQL`) — sites and scan results
+- Python 3.12, `asyncio`, `aiohttp`, `BeautifulSoup4` with `lxml`
+- FastAPI, Uvicorn, Jinja2 (web UI), Chart.js and Turbo (frontend, served from `web/static/vendor/`)
+- MySQL (`PyMySQL`, pooled with `DBUtils`) — sites and scan results
 - MongoDB (`pymongo`) — broken links per scan
 - `tenacity` — retries for DB connections
 - Docker Compose — MySQL, MongoDB and the scheduler

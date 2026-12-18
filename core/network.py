@@ -54,7 +54,9 @@ async def fetch_page(url, host_cache=None):
                     content_bytes = await read_limited(response)
                     html_content = content_bytes.decode('utf-8', errors='ignore')
                     page["is_html"] = True
-                    page["soup"] = BeautifulSoup(html_content, 'html.parser')
+                    # lxml is several times faster than html.parser; parsing a large page (up to 5 MB)
+                    # still takes a while, so it runs in a thread to keep the web server responsive.
+                    page["soup"] = await asyncio.to_thread(BeautifulSoup, html_content, 'lxml')
                     return page
 
             page["error"] = "too_many_redirects"

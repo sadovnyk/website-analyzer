@@ -5,7 +5,7 @@ from unittest.mock import patch, MagicMock
 from core import database
 
 
-def test_get_connection_uses_env_vars(monkeypatch):
+def test_new_connection_uses_env_vars(monkeypatch):
     monkeypatch.setenv("DB_PORT", "3306")
     monkeypatch.setenv("DB_HOST", "localhost")
     monkeypatch.setenv("DB_USER", "root")
@@ -13,7 +13,7 @@ def test_get_connection_uses_env_vars(monkeypatch):
     monkeypatch.setenv("DB_NAME", "testdb")
 
     with patch("core.database.pymysql.connect") as mock_connect:
-        database.get_connection()
+        database._new_connection()
         mock_connect.assert_called_once_with(
             port=3306,
             host="localhost",
@@ -30,39 +30,85 @@ def _set_db_env(monkeypatch):
         monkeypatch.setenv(key, value)
 
 
-def test_get_connection_retries_on_operational_error(monkeypatch):
+def test_new_connection_retries_on_operational_error(monkeypatch):
     _set_db_env(monkeypatch)
     connection = MagicMock()
     errors = [pymysql.err.OperationalError(2003, "down"), pymysql.err.OperationalError(2003, "down")]
 
     with patch("core.database.pymysql.connect", side_effect=[*errors, connection]) as mock_connect, \
-         patch.object(database.get_connection.retry, "sleep"):   # don't really wait 1s + 2s
-        result = database.get_connection()
+         patch.object(database._new_connection.retry, "sleep"):   # don't really wait 1s + 2s
+        result = database._new_connection()
 
     assert result is connection
     assert mock_connect.call_count == 3
 
 
-def test_get_connection_gives_up_after_3_attempts_and_reraises(monkeypatch):
+def test_new_connection_gives_up_after_3_attempts_and_reraises(monkeypatch):
     _set_db_env(monkeypatch)
 
     with patch("core.database.pymysql.connect",
                side_effect=pymysql.err.OperationalError(2003, "down")) as mock_connect, \
-         patch.object(database.get_connection.retry, "sleep"):
+         patch.object(database._new_connection.retry, "sleep"):
         with pytest.raises(pymysql.err.OperationalError):
-            database.get_connection()
+            database._new_connection()
 
     assert mock_connect.call_count == 3
 
 
-def test_get_connection_does_not_retry_other_errors(monkeypatch):
+def test_new_connection_does_not_retry_other_errors(monkeypatch):
     _set_db_env(monkeypatch)
 
     with patch("core.database.pymysql.connect", side_effect=pymysql.err.ProgrammingError("bad")) as mock_connect:
         with pytest.raises(pymysql.err.ProgrammingError):
-            database.get_connection()
+            database._new_connection()
 
     assert mock_connect.call_count == 1
+
+
+def test_get_connection_reuses_pooled_connection(monkeypatch):
+    _set_db_env(monkeypatch)
+    raw = MagicMock()
+
+    with patch("core.database.pymysql.connect", return_value=raw) as mock_connect:
+        first = database.get_connection()
+        first.close()                      # returns it to the pool
+        second = database.get_connection()
+        second.close()
+
+    assert mock_connect.call_count == 1    # one TCP connection for both calls
+    raw.close.assert_not_called()
+    raw.rollback.assert_called()           # an open transaction is rolled back on return
+
+
+def test_get_mongo_client_is_created_once(monkeypatch):
+    monkeypatch.setenv("MONGO_URI", "mongodb://localhost:27017")
+
+    with patch("core.database.pymongo.MongoClient") as mock_client_cls:
+        first = database.get_mongo_client()
+        second = database.get_mongo_client()
+
+    assert first is second
+    mock_client_cls.assert_called_once_with("mongodb://localhost:27017", serverSelectionTimeoutMS=5000)
+
+
+def test_count_sites_returns_total_and_active(mock_connection, mock_cursor):
+    mock_cursor.fetchone.return_value = (7, 3)
+
+    with patch("core.database.get_connection", return_value=mock_connection):
+        result = database.count_sites()
+
+    assert result == {"success": True, "error": None, "total": 7, "active": 3}
+    mock_connection.close.assert_called_once()
+
+
+def test_count_sites_db_error(mock_connection, mock_cursor):
+    mock_cursor.execute.side_effect = Exception("boom")
+
+    with patch("core.database.get_connection", return_value=mock_connection):
+        result = database.count_sites()
+
+    assert result["success"] is False
+    assert result["error"] == "db_select_failed"
 
 
 def make_scan_data(**overrides):
@@ -442,7 +488,7 @@ def test_check_mongo_connection_success():
     with patch("core.database.pymongo.MongoClient", return_value=mock_client):
         assert database.check_mongo_connection() is True
     mock_client.admin.command.assert_called_once_with("ping")
-    mock_client.close.assert_called_once()
+    mock_client.close.assert_not_called()   # the shared client stays open
 
 
 def test_check_mongo_connection_failure():
@@ -465,44 +511,37 @@ def test_toggle_site_active_success_when_deactivating(mock_connection, mock_curs
 
 
 def test_toggle_site_active_success_when_activating_below_limit(mock_connection, mock_cursor):
-    mock_cursor.fetchone.return_value = (False,)
+    mock_cursor.fetchone.side_effect = [(False,), (0,)]   # is_active, then COUNT of active sites
 
-    with patch("core.database.get_connection", return_value=mock_connection), \
-         patch("core.database.get_sites", return_value={"success": True, "result": [], "error": None}):
-
+    with patch("core.database.get_connection", return_value=mock_connection):
         result = database.toggle_site_active(1)
 
     assert result["success"] is True
+    mock_cursor.execute.assert_any_call("SELECT COUNT(*) FROM sites WHERE is_active = TRUE")
     mock_connection.commit.assert_called_once()
 
 
 def test_toggle_site_active_blocks_activation_when_limit_reached(mock_connection, mock_cursor):
-    mock_cursor.fetchone.return_value = (False,)
+    mock_cursor.fetchone.side_effect = [(False,), (5,)]
 
-    with patch("core.database.get_connection", return_value=mock_connection), \
-         patch("core.database.get_sites", return_value={
-             "success": True, "result": [{"id": i} for i in range(5)], "error": None
-         }):
-
+    with patch("core.database.get_connection", return_value=mock_connection):
         result = database.toggle_site_active(1)
 
     assert result["success"] is False
     assert result["error"] == "total_active_links_reached"
     mock_connection.commit.assert_not_called()
-    assert mock_cursor.execute.call_count == 1
+    assert mock_cursor.execute.call_count == 2   # SELECT is_active + COUNT, no UPDATE
 
 
 def test_toggle_site_active_deactivates_even_when_limit_reached(mock_connection, mock_cursor):
     mock_cursor.fetchone.return_value = (True,)
 
-    with patch("core.database.get_connection", return_value=mock_connection), \
-         patch("core.database.get_sites") as mock_get_sites:
-
+    with patch("core.database.get_connection", return_value=mock_connection):
         result = database.toggle_site_active(1)
 
     assert result["success"] is True
     mock_connection.commit.assert_called_once()
-    mock_get_sites.assert_not_called()
+    assert mock_cursor.execute.call_count == 2   # no COUNT when deactivating
 
 
 def test_toggle_site_active_site_not_found(mock_connection, mock_cursor):

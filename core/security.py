@@ -7,6 +7,8 @@ from urllib.parse import urlparse
 from datetime import datetime, timezone
 from core.config import HEADERS
 
+GEOLOCATION_TIMEOUT_SECONDS = 5
+
 
 def get_domain(url):
     try:
@@ -154,7 +156,8 @@ async def get_geolocation(ip):
 
     try:
         url = f"https://ipinfo.io/{ip}/json"
-        async with aiohttp.ClientSession(headers=HEADERS) as session:
+        timeout = aiohttp.ClientTimeout(total=GEOLOCATION_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(headers=HEADERS, timeout=timeout) as session:
             async with session.get(url) as response:
                 data = await response.json()
                 access["country"] = data.get("country", None)
@@ -162,7 +165,7 @@ async def get_geolocation(ip):
                 access["org"] = data.get("org", None)
                 return access
 
-    except (aiohttp.ClientError, ValueError):
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         access["error"] = "failed_to_fetch_geolocation"
         return access
 
