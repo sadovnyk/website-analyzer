@@ -3,6 +3,7 @@ import os
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 from fastapi import Request, BackgroundTasks, FastAPI, Form, Response, status
+from fastapi.middleware.gzip import GZipMiddleware
 from core.database import get_sites,count_sites,add_site_db,get_site_details,delete_site,toggle_site_active,check_mysql_connection,check_mongo_connection, toggle_site_pin, max_active_scan_links
 from core.scan_runner import scan_one_site
 from starlette.responses import RedirectResponse
@@ -11,7 +12,11 @@ from web.errors import get_user_message
 from core.security import get_normalized_url
 
 max_total_scan_links = 50
+# The site page renders this many scans in the history list; older ones load on request.
+HISTORY_PAGE_SIZE = 30
 app = FastAPI()
+# Compress HTML, CSS and JS (Turbo and Chart.js are ~200 KB each uncompressed).
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 @app.middleware("http")
 async def block_cross_site_posts(request: Request, call_next):
@@ -100,10 +105,21 @@ async def site_detail(request: Request, site_id: int):
         chart_data = list(reversed(result["scans"]))
         return templates.TemplateResponse(request=request,name="site_detail.html",
                                           context={"request": request, "site":result["site"],"scans":result["scans"],"chart_scans": chart_data, "error": None,
-                                                   "links_unavailable": result.get("links_unavailable", False)})
+                                                   "links_unavailable": result.get("links_unavailable", False),
+                                                   "history_page_size": HISTORY_PAGE_SIZE})
     else:
         return templates.TemplateResponse(request=request,name="site_detail.html",
-                                          context={"request": request, "site": None, "error": get_user_message(result["error"]),"scans":[],"chart_scans": []})
+                                          context={"request": request, "site": None, "error": get_user_message(result["error"]),"scans":[],"chart_scans": [],
+                                                   "history_page_size": HISTORY_PAGE_SIZE})
+
+@app.get("/site/{site_id}/history")
+async def site_history(request: Request, site_id: int):
+    """Scans older than the first HISTORY_PAGE_SIZE, for the "Show older scans" frame on the site page."""
+    result = await asyncio.to_thread(get_site_details, site_id)
+    scans = result["scans"] if result["success"] is True else []
+    return templates.TemplateResponse(request=request, name="site_history.html",
+                                      context={"request": request, "scans": scans,
+                                               "history_page_size": HISTORY_PAGE_SIZE})
 
 @app.post("/site/{site_id}/delete")
 async def delete_site_route(request: Request, site_id: int):

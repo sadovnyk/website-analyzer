@@ -1,0 +1,44 @@
+{# One scan in the history timeline; used by site_detail.html and site_history.html. #}
+<div class="scan-row {% if not scan.status_code or scan.status_code >= 500 %}is-error{% elif scan.status_code >= 400 or (scan.ssl_days_left is not none and scan.ssl_days_left < 14) or scan.broken_links %}is-warn{% else %}is-ok{% endif %}">
+    <div class="scan-card-body">
+        <div class="scan-row-head">
+            <span class="scan-id">#{{ scan.scan_id }}</span>
+
+            {% if scan.status_code %}
+                <span class="code-badge {% if scan.status_code < 400 %}code-ok{% elif scan.status_code < 500 %}code-warn{% else %}code-err{% endif %}">{{ scan.status_code }}</span>
+            {% else %}
+                <span class="code-badge code-err">no response</span>
+            {% endif %}
+
+            <span class="scan-fact"><span
+                    class="num">{{ scan.duration_ms if scan.duration_ms is not none else '—' }}</span> ms</span>
+
+            {% if scan.ssl_days_left is not none %}
+                <span class="scan-fact {% if not scan.valid %}err{% elif scan.ssl_days_left < 14 %}warn{% endif %}">SSL <span
+                        class="num">{{ scan.ssl_days_left }}d</span></span>
+            {% endif %}
+
+            {% if scan.broken_links %}
+                <span class="broken-toggle has-broken">{{ scan.broken_links | length }} broken link{{ 's' if scan.broken_links | length != 1 else '' }}</span>
+            {% else %}
+                <span class="broken-toggle">no broken links</span>
+            {% endif %}
+        </div>
+
+        {% if scan.broken_links %}
+            <details class="broken-details">
+                <summary class="scan-fact" style="color: var(--azure-bright); margin-top: 8px;">Show
+                    broken links &darr;
+                </summary>
+                <div class="broken-list">
+                    {% for link in scan.broken_links %}
+                        <div class="broken-item">
+                            <span class="b-url">{{ link.url }}</span>
+                            <span class="b-status">{{ link.status or link.error }}</span>
+                        </div>
+                    {% endfor %}
+                </div>
+            </details>
+        {% endif %}
+    </div>
+</div>

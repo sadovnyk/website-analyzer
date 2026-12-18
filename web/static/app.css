@@ -1087,6 +1087,24 @@ header {
     padding-bottom: 0;
 }
 
+.history-timeline--more {
+    margin-top: 20px;
+}
+
+.show-more-scans {
+    display: inline-block;
+    margin-top: 16px;
+    margin-left: 26px;
+    font-family: var(--mono), sans-serif;
+    font-size: 0.8rem;
+    color: var(--azure-bright);
+    text-decoration: none;
+}
+
+.show-more-scans:hover {
+    text-decoration: underline;
+}
+
 .scan-row::before {
     content: '';
     position: absolute;

@@ -12,6 +12,7 @@
     <link rel="apple-touch-icon" href="{{ static_url('logo.ico') }}">
     <link rel="stylesheet" href="{{ static_url('app.css') }}" data-turbo-track="reload">
     <script src="{{ static_url('vendor/turbo.es2017-umd.js') }}" data-turbo-track="reload"></script>
+    <script src="{{ static_url('page_reloader.js') }}" data-turbo-track="reload" defer></script>
 </head>
 <body class="page-detail">
 <div class="shell-detail">
@@ -180,52 +181,18 @@
 
         {% if scans %}
             <div class="history-timeline">
-                {% for scan in scans %}
-                    <div class="scan-row {% if not scan.status_code or scan.status_code >= 500 %}is-error{% elif scan.status_code >= 400 or (scan.ssl_days_left is not none and scan.ssl_days_left < 14) or scan.broken_links %}is-warn{% else %}is-ok{% endif %}">
-                        <div class="scan-card-body">
-                            <div class="scan-row-head">
-                                <span class="scan-id">#{{ scan.scan_id }}</span>
-
-                                {% if scan.status_code %}
-                                    <span class="code-badge {% if scan.status_code < 400 %}code-ok{% elif scan.status_code < 500 %}code-warn{% else %}code-err{% endif %}">{{ scan.status_code }}</span>
-                                {% else %}
-                                    <span class="code-badge code-err">no response</span>
-                                {% endif %}
-
-                                <span class="scan-fact"><span
-                                        class="num">{{ scan.duration_ms if scan.duration_ms is not none else '—' }}</span> ms</span>
-
-                                {% if scan.ssl_days_left is not none %}
-                                    <span class="scan-fact {% if not scan.valid %}err{% elif scan.ssl_days_left < 14 %}warn{% endif %}">SSL <span
-                                            class="num">{{ scan.ssl_days_left }}d</span></span>
-                                {% endif %}
-
-                                {% if scan.broken_links %}
-                                    <span class="broken-toggle has-broken">{{ scan.broken_links | length }} broken link{{ 's' if scan.broken_links | length != 1 else '' }}</span>
-                                {% else %}
-                                    <span class="broken-toggle">no broken links</span>
-                                {% endif %}
-                            </div>
-
-                            {% if scan.broken_links %}
-                                <details class="broken-details">
-                                    <summary class="scan-fact" style="color: var(--azure-bright); margin-top: 8px;">Show
-                                        broken links &darr;
-                                    </summary>
-                                    <div class="broken-list">
-                                        {% for link in scan.broken_links %}
-                                            <div class="broken-item">
-                                                <span class="b-url">{{ link.url }}</span>
-                                                <span class="b-status">{{ link.status or link.error }}</span>
-                                            </div>
-                                        {% endfor %}
-                                    </div>
-                                </details>
-                            {% endif %}
-                        </div>
-                    </div>
+                {% for scan in scans[:history_page_size] %}
+                    {% include "_scan_row.html" %}
                 {% endfor %}
             </div>
+            {% if scans | length > history_page_size %}
+                {# Older scans are rendered only on request, which keeps the page small. #}
+                <turbo-frame id="older-scans">
+                    <a class="show-more-scans" href="/site/{{ site.id }}/history">
+                        Show {{ scans | length - history_page_size }} older scans &darr;
+                    </a>
+                </turbo-frame>
+            {% endif %}
             <p class="hint-note">Scans are listed newest-first by scan ID. Add a timestamp column to scans for
                 time-based charts.</p>
         {% else %}
@@ -266,8 +233,8 @@
             ]
         };
 
-        // On a Turbo visit, Chart.js and page_reloader.js (which defines initDetailCharts) are inserted as
-        // async scripts and may still be loading when this runs, so wait until both are available.
+        // Chart.js is inserted as an async script on a Turbo visit, and page_reloader.js (which defines
+        // initDetailCharts) is deferred on a full page load: either may still be loading, so wait for both.
         (function drawDetailCharts(data) {
             function draw() {
                 if (typeof Chart === 'undefined' || !window.SitePulse?.initDetailCharts) return false;
@@ -283,6 +250,5 @@
         })(window.SITE_DETAIL_CHART_DATA);
     </script>
 {% endif %}
-<script src="{{ static_url('page_reloader.js') }}"></script>
 </body>
 </html>
