@@ -300,90 +300,72 @@ def test_add_site_db_failure(mock_connection, mock_cursor):
     assert result["error"] == "db_insert_failed"
     assert result["last_id"] is None
 
-def test_get_site_details_success(mock_connection, mock_cursor, mock_mongo_collection, monkeypatch):
-    monkeypatch.setenv("MONGO_DB", "mydb")
-    monkeypatch.setenv("MONGO_CL", "mycol")
-
-    mock_cursor.fetchall.return_value = [
-        {
-            "site_id": 1, "url": "https://a.com", "is_active": True, "added_at": "2024-01-01",
-            "scan_id": 100, "status_code": 200, "title": "T", "description": "D",
-            "duration_ms": 50, "status_error": None, "ip": "1.1.1.1", "country": "UA",
-            "city": "Kyiv", "org": "Org", "geo_error": None, "ssl_days_left": 30,
-            "valid": True, "cert_error": None, "total_links": 5, "links_error": None,
-            "scanned_at": "2024-01-02",
-        }
-    ]
-
-    client, collection = mock_mongo_collection
-    collection.find.return_value = [{"my_sql_scan_id": 100, "broken_links": ["http://x.com"]}]
-
-    with patch("core.database.get_connection", return_value=mock_connection), \
-         patch("core.database.pymongo.MongoClient", return_value=client):
-        result = database.get_site_details(1)
-
-    assert result["success"] is True
-    assert result["site"]["id"] == 1
-    assert len(result["scans"]) == 1
-    assert result["scans"][0]["scan_id"] == 100
-    assert result["scans"][0]["broken_links"] == ["http://x.com"]
-    collection.find.assert_called_once_with({"my_sql_scan_id": {"$in": [100]}})
-    mock_connection.close.assert_called_once()
-    query, values = mock_cursor.execute.call_args.args
-    assert "LIMIT %s" in query
-    assert values == (1, database.SITE_DETAILS_MAX_SCANS)
+def _scan_row(scan_id):
+    return {"scan_id": scan_id, "status_code": 200, "title": "T", "description": "D", "duration_ms": 50,
+            "status_error": None, "ip": "1.1.1.1", "country": "UA", "city": "Kyiv", "org": "Org",
+            "geo_error": None, "ssl_days_left": 30, "valid": True, "cert_error": None, "total_links": 5,
+            "links_error": None, "scanned_at": "2024-01-02"}
 
 
-def test_get_site_details_site_not_found(mock_connection, mock_cursor):
-    mock_cursor.fetchall.return_value = []
+def test_get_site_returns_site(mock_connection, mock_cursor):
+    site = {"id": 1, "url": "https://a.com", "is_active": 1, "added_at": "2024-01-01"}
+    mock_cursor.fetchone.return_value = site
+
     with patch("core.database.get_connection", return_value=mock_connection):
-        result = database.get_site_details(999)
+        result = database.get_site(1)
+
+    assert result == {"success": True, "error": None, "site": site}
+    mock_cursor.execute.assert_called_once_with("SELECT id, url, is_active, added_at FROM sites WHERE id = %s", (1,))
+    mock_connection.close.assert_called_once()
+
+
+def test_get_site_not_found(mock_connection, mock_cursor):
+    mock_cursor.fetchone.return_value = None
+
+    with patch("core.database.get_connection", return_value=mock_connection):
+        result = database.get_site(999)
 
     assert result["success"] is False
     assert result["error"] == "site_not_found"
-    assert result["site"] is None
+    mock_connection.close.assert_called_once()
 
 
-def test_get_site_details_no_broken_links_defaults_to_empty_list(
-    mock_connection, mock_cursor, mock_mongo_collection, monkeypatch
-):
-    monkeypatch.setenv("MONGO_DB", "mydb")
-    monkeypatch.setenv("MONGO_CL", "mycol")
+def test_get_site_db_error(mock_connection, mock_cursor):
+    mock_cursor.execute.side_effect = Exception("boom")
 
-    mock_cursor.fetchall.return_value = [
-        {
-            "site_id": 1, "url": "https://a.com", "is_active": True, "added_at": "2024-01-01",
-            "scan_id": 100, "status_code": 200, "title": "T", "description": "D",
-            "duration_ms": 50, "status_error": None, "ip": "1.1.1.1", "country": "UA",
-            "city": "Kyiv", "org": "Org", "geo_error": None, "ssl_days_left": 30,
-            "valid": True, "cert_error": None, "total_links": 5, "links_error": None,
-            "scanned_at": "2024-01-02",
-        }
-    ]
-    client, collection = mock_mongo_collection
-    collection.find.return_value = []   # Mongo has no document for this scan
+    with patch("core.database.get_connection", return_value=mock_connection):
+        result = database.get_site(1)
 
-    with patch("core.database.get_connection", return_value=mock_connection), \
-         patch("core.database.pymongo.MongoClient", return_value=client):
-        result = database.get_site_details(1)
-
-    assert result["scans"][0]["broken_links"] == []
+    assert result["error"] == "db_select_failed"
+    mock_connection.close.assert_called_once()
 
 
-def _scan_row(scan_id, **overrides):
-    row = {
-        "site_id": 1, "url": "https://a.com", "is_active": True, "added_at": "2024-01-01",
-        "scan_id": scan_id, "status_code": 200, "title": "T", "description": "D",
-        "duration_ms": 50, "status_error": None, "ip": "1.1.1.1", "country": "UA",
-        "city": "Kyiv", "org": "Org", "geo_error": None, "ssl_days_left": 30,
-        "valid": True, "cert_error": None, "total_links": 5, "links_error": None,
-        "scanned_at": "2024-01-02",
-    }
-    row.update(overrides)
-    return row
+def test_get_chart_series_selects_only_chart_fields_with_limit(mock_connection, mock_cursor):
+    rows = [{"scan_id": 2, "status_code": 200, "duration_ms": 10, "scanned_at": "t2"}]
+    mock_cursor.fetchall.return_value = rows
+
+    with patch("core.database.get_connection", return_value=mock_connection):
+        result = database.get_chart_series(1)
+
+    assert result == {"success": True, "error": None, "scans": rows}
+    query, values = mock_cursor.execute.call_args.args
+    assert "SELECT id AS scan_id, status_code, duration_ms, scanned_at FROM scans" in query
+    assert "ORDER BY id DESC LIMIT %s" in query
+    assert values == (1, database.SITE_DETAILS_MAX_SCANS)
 
 
-def test_get_site_details_maps_broken_links_to_the_right_scan(
+def test_get_chart_series_db_error(mock_connection, mock_cursor):
+    mock_cursor.execute.side_effect = Exception("boom")
+
+    with patch("core.database.get_connection", return_value=mock_connection):
+        result = database.get_chart_series(1)
+
+    assert result["success"] is False
+    assert result["error"] == "db_select_failed"
+    assert result["scans"] == []
+
+
+def test_get_scan_history_reads_one_page_and_its_broken_links(
     mock_connection, mock_cursor, mock_mongo_collection, monkeypatch
 ):
     monkeypatch.setenv("MONGO_DB", "mydb")
@@ -397,47 +379,106 @@ def test_get_site_details_maps_broken_links_to_the_right_scan(
 
     with patch("core.database.get_connection", return_value=mock_connection), \
          patch("core.database.pymongo.MongoClient", return_value=client):
-        result = database.get_site_details(1)
+        result = database.get_scan_history(1, offset=30, limit=170)
 
-    assert [s["scan_id"] for s in result["scans"]] == [102, 101, 100]    # order from SQL is kept
+    query, values = mock_cursor.execute.call_args.args
+    assert "ORDER BY id DESC LIMIT %s OFFSET %s" in query
+    assert values == (1, 170, 30)
+    collection.find.assert_called_once_with({"my_sql_scan_id": {"$in": [102, 101, 100]}})
+    assert result["success"] is True
+    assert result["links_unavailable"] is False
     assert result["scans"][0]["broken_links"] == []                      # no Mongo doc
     assert result["scans"][1]["broken_links"] == [{"url": "http://b.com", "status": 404}]
     assert result["scans"][2]["broken_links"] == []                      # doc without the key
+    assert result["scans"][0]["title"] == "T"
+    mock_connection.close.assert_called_once()
 
 
-def test_get_site_details_site_without_scans_skips_mongo_query(
-    mock_connection, mock_cursor, mock_mongo_collection
-):
-    """LEFT JOIN gives one row with scan_id=None for a site that was never scanned."""
-    mock_cursor.fetchall.return_value = [_scan_row(None)]
-    client, collection = mock_mongo_collection
+def test_get_scan_history_empty_page_skips_mongo(mock_connection, mock_cursor):
+    mock_cursor.fetchall.return_value = []
 
     with patch("core.database.get_connection", return_value=mock_connection), \
-         patch("core.database.pymongo.MongoClient", return_value=client):
-        result = database.get_site_details(1)
+         patch("core.database.pymongo.MongoClient") as mock_client_cls:
+        result = database.get_scan_history(1, offset=0, limit=30)
+
+    assert result == {"success": True, "error": None, "links_unavailable": False, "scans": []}
+    mock_client_cls.assert_not_called()
+
+
+def test_get_scan_history_mongo_down_marks_links_unavailable(mock_connection, mock_cursor):
+    mock_cursor.fetchall.return_value = [_scan_row(100)]
+
+    with patch("core.database.get_connection", return_value=mock_connection), \
+         patch("core.database.pymongo.MongoClient", side_effect=Exception("mongo down")):
+        result = database.get_scan_history(1, offset=0, limit=30)
 
     assert result["success"] is True
-    assert result["site"]["url"] == "https://a.com"
-    assert result["scans"] == []
-    collection.find.assert_not_called()
+    assert result["links_unavailable"] is True
+    assert result["scans"][0]["broken_links"] == []
 
 
-def test_get_site_details_db_error(mock_connection, mock_cursor):
+def test_get_scan_history_db_error(mock_connection, mock_cursor):
     mock_cursor.execute.side_effect = Exception("boom")
+
     with patch("core.database.get_connection", return_value=mock_connection):
-        result = database.get_site_details(1)
+        result = database.get_scan_history(1, offset=0, limit=30)
 
     assert result["success"] is False
     assert result["error"] == "db_select_failed"
     mock_connection.close.assert_called_once()
 
 
-def test_get_site_details_site_not_found_closes_connection(mock_connection, mock_cursor):
-    mock_cursor.fetchall.return_value = []
-    with patch("core.database.get_connection", return_value=mock_connection):
-        database.get_site_details(999)
+def test_delete_old_scans_deletes_in_batches_from_mongo_then_mysql(
+    mock_connection, mock_cursor, mock_mongo_collection, monkeypatch
+):
+    monkeypatch.setenv("MONGO_DB", "mydb")
+    monkeypatch.setenv("MONGO_CL", "mycol")
+    client, collection = mock_mongo_collection
+    mock_cursor.fetchall.side_effect = [[(1,), (2,)], [(3,)]]   # a full batch of 2, then the rest
 
+    with patch("core.database.get_connection", return_value=mock_connection), \
+         patch("core.database.pymongo.MongoClient", return_value=client):
+        result = database.delete_old_scans(90, batch_size=2)
+
+    assert result == {"success": True, "error": None, "deleted": 3}
+    assert [c.args[0] for c in collection.delete_many.call_args_list] == [
+        {"my_sql_scan_id": {"$in": [1, 2]}}, {"my_sql_scan_id": {"$in": [3]}},
+    ]
+    select_query, select_values = mock_cursor.execute.call_args_list[0].args
+    assert "scanned_at < NOW() - INTERVAL %s DAY" in select_query
+    assert select_values == (90, 2)
+    mock_cursor.execute.assert_any_call("DELETE FROM scans WHERE id IN (%s, %s)", [1, 2])
+    mock_cursor.execute.assert_any_call("DELETE FROM scans WHERE id IN (%s)", [3])
+    assert mock_connection.commit.call_count == 2
     mock_connection.close.assert_called_once()
+
+
+def test_delete_old_scans_nothing_to_delete(mock_connection, mock_cursor, mock_mongo_collection):
+    client, collection = mock_mongo_collection
+    mock_cursor.fetchall.return_value = []
+
+    with patch("core.database.get_connection", return_value=mock_connection), \
+         patch("core.database.pymongo.MongoClient", return_value=client):
+        result = database.delete_old_scans(90)
+
+    assert result == {"success": True, "error": None, "deleted": 0}
+    collection.delete_many.assert_not_called()
+    mock_connection.commit.assert_not_called()
+
+
+def test_delete_old_scans_keeps_mysql_rows_when_mongo_fails(mock_connection, mock_cursor, mock_mongo_collection):
+    client, collection = mock_mongo_collection
+    mock_cursor.fetchall.return_value = [(1,)]
+    collection.delete_many.side_effect = Exception("mongo down")
+
+    with patch("core.database.get_connection", return_value=mock_connection), \
+         patch("core.database.pymongo.MongoClient", return_value=client):
+        result = database.delete_old_scans(90)
+
+    assert result["success"] is False
+    assert result["error"] == "db_delete_failed"
+    assert not any("DELETE" in c.args[0] for c in mock_cursor.execute.call_args_list)
+    mock_connection.commit.assert_not_called()
 
 
 def test_delete_site_success(mock_connection, mock_cursor):

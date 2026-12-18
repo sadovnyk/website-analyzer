@@ -8,8 +8,8 @@ Docker.
 
 - **Dashboard** — list of tracked sites with the latest HTTP status and page title; search by URL, filter by
   Active/Paused; sites can be pinned, paused/resumed or deleted.
-- **Site details** — scan history (the latest 200 scans) with charts of uptime and response time (expandable), plus the
-  list of broken links per scan.
+- **Site details** — scan history (the latest 200 scans, older ones load on request) with charts of uptime and
+  response time (expandable), plus the list of broken links per scan.
 - **Website info** — page title, meta description and response time (ping).
 - **IP & geolocation** — resolves the domain to an IP and looks up country, city and hosting organization.
 - **SSL certificate check** — validity and number of days until expiry.
@@ -72,6 +72,7 @@ cp .env.example .env             # Windows (cmd): copy .env.example .env
 | `MONGO_URI`                         | MongoDB connection string, e.g. `mongodb://user:pass@127.0.0.1:27018/?authSource=admin`          |
 | `MONGO_DB`, `MONGO_CL`              | MongoDB database and collection for broken links                                                 |
 | `SCHEDULER_INTERVAL_SECONDS`        | Pause between scheduled scans (default `900`)                                                    |
+| `SCAN_RETENTION_DAYS`               | Scans older than this are deleted after each scheduler run (default `90`, `0` keeps everything)  |
 | `APP_UID`, `APP_GID`                | User and group id the scheduler container runs as (default `1000`)                               |
 
 **Linux/macOS only.** Set your own ids so files created by the container (e.g. `logs/cron.log`) belong to you, not to
@@ -96,7 +97,7 @@ Start the databases and the scheduler:
 docker compose up -d
 ```
 
-On the **first start** (empty `mysql_data` / `mongodb_data`) the containers initialize themselves:
+On the **first start** (empty `mysql_data` / `mongodb_data` Docker volumes) the containers initialize themselves:
 
 - `db/schema.sql` creates the MySQL tables;
 - `db/mongo.js` creates the MongoDB collection and index.
@@ -104,14 +105,15 @@ On the **first start** (empty `mysql_data` / `mongodb_data`) the containers init
 MySQL has a healthcheck, and the scheduler starts only after MySQL is ready, so the first scan does not fail while the
 database is still initializing. Check with `docker compose ps` (`analyzer-mysql` should become `healthy`).
 
-If the data directories already exist, init scripts are skipped. Apply the schema manually:
+If the volumes already contain data, init scripts are skipped. Apply the schema manually:
 
 ```bash
 docker exec -i analyzer-mysql mysql -u<DB_USER> -p<DB_PASSWORD> <DB_NAME> < db/schema.sql
 ```
 
-> Note: `MYSQL_USER` / `MYSQL_PASSWORD` are applied only when `mysql_data/` is empty. If you change them later, either
-> change the credentials inside MySQL or remove `mysql_data/` (this deletes all data).
+> Note: `MYSQL_USER` / `MYSQL_PASSWORD` are applied only when the `mysql_data` volume is empty. If you change them
+> later, either change the credentials inside MySQL or recreate the volumes with `docker compose down -v` (this deletes
+> all data).
 
 ### Web interface
 
@@ -139,8 +141,11 @@ The `scheduler` container runs `scripts/run_scheduler.sh`: it scans every active
 `SCHEDULER_INTERVAL_SECONDS`, and repeats. Active sites are scanned concurrently; a failure on one site does not stop
 the others.
 
-To change the interval, edit `SCHEDULER_INTERVAL_SECONDS` in `.env` and recreate only the scheduler container (a plain
-`docker compose restart` does **not** reload `.env`):
+After each run the scheduler deletes scans older than `SCAN_RETENTION_DAYS` (default 90 days) together with their
+broken links in MongoDB, so the databases do not grow without limit. Set it to `0` to keep the whole history.
+
+To change the interval or the retention, edit `SCHEDULER_INTERVAL_SECONDS` / `SCAN_RETENTION_DAYS` in `.env` and
+recreate only the scheduler container (a plain `docker compose restart` does **not** reload `.env`):
 
 ```bash
 docker compose up -d scheduler
@@ -163,7 +168,7 @@ tail -f logs/cron.log            # Windows (PowerShell): Get-Content logs/cron.l
 | Problem                                                    | Fix                                                                                                                                                                                            |
 |------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `Permission denied: logs/cron.log` when starting `uvicorn` | (Linux/macOS) The file was created by root. Set `APP_UID` / `APP_GID` in `.env`, then run `sudo chown -R $USER:$USER logs/` and `docker compose up -d --build`.                                |
-| `Database error: db_select_failed` in the log              | Check the exact reason in the line `get_sites failed: ...` right above it in `logs/cron.log`. Typical causes: MySQL not ready yet, wrong credentials (see the note about `mysql_data/` above). |
+| `Database error: db_select_failed` in the log              | Check the exact reason in the line `get_sites failed: ...` right above it in `logs/cron.log`. Typical causes: MySQL not ready yet, wrong credentials (see the `mysql_data` volume note above). |
 | Changed `.env` but the scheduler behaves the same          | Use `docker compose up -d scheduler`, not `restart`.                                                                                                                                           |
 
 ## Tests

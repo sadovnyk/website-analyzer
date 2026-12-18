@@ -1,7 +1,18 @@
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from scheduler import run_schedule
+import pytest
+
+from scheduler import run_schedule, cleanup_old_scans, get_retention_days, DEFAULT_SCAN_RETENTION_DAYS
+
+NOTHING_DELETED = {"success": True, "error": None, "deleted": 0}
+
+
+@pytest.fixture(autouse=True)
+def no_cleanup():
+    """Old-scan cleanup runs after every schedule; keep it away from the database in these tests."""
+    with patch("scheduler.delete_old_scans", return_value=NOTHING_DELETED) as mock:
+        yield mock
 
 
 async def test_run_schedule_scans_all_active_sites():
@@ -141,3 +152,63 @@ async def test_run_schedule_scans_sites_concurrently():
         await run_schedule()
 
     assert max_running == 3
+
+
+async def test_run_schedule_deletes_old_scans_after_scanning(no_cleanup, monkeypatch):
+    monkeypatch.setenv("SCAN_RETENTION_DAYS", "30")
+    active_sites = {"success": True, "error": None, "result": [{"id": 1, "url": "https://a.com"}]}
+
+    with patch("scheduler.get_sites", return_value=active_sites), \
+         patch("scheduler.scan_one_site", new=AsyncMock()):
+        await run_schedule()
+
+    no_cleanup.assert_called_once_with(30)
+
+
+async def test_run_schedule_skips_cleanup_when_database_is_unavailable(no_cleanup):
+    with patch("scheduler.get_sites", return_value={"success": False, "error": "db_select_failed", "result": []}), \
+         patch("scheduler.logger"):
+        await run_schedule()
+
+    no_cleanup.assert_not_called()
+
+
+async def test_cleanup_is_disabled_with_zero_retention(no_cleanup, monkeypatch):
+    monkeypatch.setenv("SCAN_RETENTION_DAYS", "0")
+
+    await cleanup_old_scans()
+
+    no_cleanup.assert_not_called()
+
+
+async def test_cleanup_logs_number_of_deleted_scans(no_cleanup, monkeypatch):
+    monkeypatch.setenv("SCAN_RETENTION_DAYS", "90")
+    no_cleanup.return_value = {"success": True, "error": None, "deleted": 12}
+
+    with patch("scheduler.logger") as mock_logger:
+        await cleanup_old_scans()
+
+    mock_logger.info.assert_called_once_with("Deleted 12 scans older than 90 days.")
+
+
+async def test_cleanup_logs_error(no_cleanup, monkeypatch):
+    monkeypatch.setenv("SCAN_RETENTION_DAYS", "90")
+    no_cleanup.return_value = {"success": False, "error": "db_delete_failed", "deleted": 0}
+
+    with patch("scheduler.logger") as mock_logger:
+        await cleanup_old_scans()
+
+    mock_logger.error.assert_called_once_with("Failed to delete old scans: db_delete_failed")
+
+
+@pytest.mark.parametrize("value, expected", [
+    (None, DEFAULT_SCAN_RETENTION_DAYS), ("", DEFAULT_SCAN_RETENTION_DAYS), ("30", 30), ("0", 0),
+    ("abc", DEFAULT_SCAN_RETENTION_DAYS),
+])
+def test_get_retention_days(monkeypatch, value, expected):
+    if value is None:
+        monkeypatch.delenv("SCAN_RETENTION_DAYS", raising=False)
+    else:
+        monkeypatch.setenv("SCAN_RETENTION_DAYS", value)
+
+    assert get_retention_days() == expected

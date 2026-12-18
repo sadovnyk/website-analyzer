@@ -177,19 +177,19 @@
             </div>
         {% endif %}
 
-        <h2 class="section-title">Scan history &middot; {{ scans | length }}</h2>
+        <h2 class="section-title">Scan history &middot; {{ total_scans }}</h2>
 
         {% if scans %}
             <div class="history-timeline">
-                {% for scan in scans[:history_page_size] %}
+                {% for scan in scans %}
                     {% include "_scan_row.html" %}
                 {% endfor %}
             </div>
-            {% if scans | length > history_page_size %}
+            {% if total_scans > scans | length %}
                 {# Older scans are rendered only on request, which keeps the page small. #}
                 <turbo-frame id="older-scans">
                     <a class="show-more-scans" href="/site/{{ site.id }}/history">
-                        Show {{ scans | length - history_page_size }} older scans &darr;
+                        Show {{ total_scans - scans | length }} older scans &darr;
                     </a>
                 </turbo-frame>
             {% endif %}

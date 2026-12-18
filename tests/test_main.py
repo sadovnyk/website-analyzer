@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import pytest
 from unittest.mock import patch, MagicMock
 from starlette.testclient import TestClient
@@ -10,6 +11,23 @@ client = TestClient(app)
 NO_SITES = {"success": True, "error": None, "result": []}
 NO_COUNTS = {"success": True, "error": None, "total": 0, "active": 0}
 
+
+
+@contextmanager
+def site_page(result):
+    """Patch the site page's DB functions from one result: {"success", "error", "site", "scans"}."""
+    scans = result.get("scans", [])
+    ok = result["success"] is True
+    error = None if ok else result["error"]
+
+    def fake_history(site_id, offset, limit):
+        return {"success": ok, "error": error, "links_unavailable": result.get("links_unavailable", False),
+                "scans": scans[offset:offset + limit]}
+
+    with patch("web.main.get_site", return_value={"success": ok, "error": error, "site": result.get("site")}), \
+         patch("web.main.get_chart_series", return_value={"success": ok, "error": error, "scans": scans}), \
+         patch("web.main.get_scan_history", side_effect=fake_history) as mock_history:
+        yield mock_history
 
 @pytest.fixture
 def no_sites():
@@ -100,7 +118,7 @@ def test_site_detail_success_renders_with_reversed_chart_data(mock_template_resp
         "site": {"id": 5, "url": "https://a.com"},
         "scans": scans,
     }
-    with patch("web.main.get_site_details", return_value=result):
+    with site_page(result):
         response = client.get("/site/5")
 
     assert response.status_code == 200
@@ -113,7 +131,7 @@ def test_site_detail_success_renders_with_reversed_chart_data(mock_template_resp
 
 def test_site_detail_not_found_renders_empty_state(mock_template_response):
     result = {"success": False, "error": "site_not_found", "site": None, "scans": []}
-    with patch("web.main.get_site_details", return_value=result):
+    with site_page(result):
         response = client.get("/site/999")
 
     assert response.status_code == 200
@@ -458,7 +476,7 @@ def _detail(scans):
 
 def test_site_detail_renders_scan_with_all_null_fields():
     """A scan that failed completely (no status, no cert, no geo) must still render."""
-    with patch("web.main.get_site_details", return_value=_detail([_scan(1, status_error="timeout")])):
+    with site_page(_detail([_scan(1, status_error="timeout")])):
         response = client.get("/site/5")
 
     assert response.status_code == 200
@@ -475,7 +493,7 @@ def test_site_detail_renders_history_charts_and_broken_links():
         _scan(2, status_code=500, duration_ms=None),
         _scan(1, status_code=200, duration_ms=90, ssl_days_left=60, valid=True),
     ]
-    with patch("web.main.get_site_details", return_value=_detail(scans)):
+    with site_page(_detail(scans)):
         response = client.get("/site/5")
 
     assert response.status_code == 200
@@ -486,7 +504,7 @@ def test_site_detail_renders_history_charts_and_broken_links():
 
 
 def test_site_detail_single_scan_shows_not_enough_data_note():
-    with patch("web.main.get_site_details", return_value=_detail([_scan(1, status_code=200, duration_ms=5)])):
+    with site_page(_detail([_scan(1, status_code=200, duration_ms=5)])):
         response = client.get("/site/5")
 
     assert "Not enough data yet" in response.text
@@ -494,7 +512,7 @@ def test_site_detail_single_scan_shows_not_enough_data_note():
 
 
 def test_site_detail_site_without_scans_shows_empty_state():
-    with patch("web.main.get_site_details", return_value=_detail([])):
+    with site_page(_detail([])):
         response = client.get("/site/5")
 
     assert response.status_code == 200
@@ -503,7 +521,7 @@ def test_site_detail_site_without_scans_shows_empty_state():
 
 def test_site_detail_escapes_html_in_broken_link_url():
     scans = [_scan(1, status_code=200, broken_links=[{"url": '"><img src=x onerror=alert(1)>', "status": 404}])]
-    with patch("web.main.get_site_details", return_value=_detail(scans)):
+    with site_page(_detail(scans)):
         response = client.get("/site/5")
 
     assert "<img src=x onerror=alert(1)>" not in response.text
@@ -511,7 +529,7 @@ def test_site_detail_escapes_html_in_broken_link_url():
 
 def test_site_detail_not_found_renders_error_banner():
     result = {"success": False, "error": "site_not_found", "site": None, "scans": []}
-    with patch("web.main.get_site_details", return_value=result):
+    with site_page(result):
         response = client.get("/site/999")
 
     assert response.status_code == 200
@@ -538,7 +556,7 @@ def test_pages_load_scripts_and_styles_from_versioned_local_static(no_sites):
 
 def test_site_detail_loads_chart_js_locally():
     scans = [_scan(2, status_code=200, duration_ms=10), _scan(1, status_code=200, duration_ms=20)]
-    with patch("web.main.get_site_details", return_value=_detail(scans)):
+    with site_page(_detail(scans)):
         html = client.get("/site/5").text
 
     assert '/static/vendor/chart.umd.min.js?v=' in html
@@ -580,7 +598,7 @@ def test_responses_are_gzip_compressed():
 def test_site_detail_renders_only_first_page_of_history_with_show_more_link():
     from web.main import HISTORY_PAGE_SIZE
     scans = [_scan(i, status_code=200, duration_ms=10) for i in range(HISTORY_PAGE_SIZE + 5, 0, -1)]
-    with patch("web.main.get_site_details", return_value=_detail(scans)):
+    with site_page(_detail(scans)):
         html = client.get("/site/5").text
 
     assert html.count('class="scan-row ') == HISTORY_PAGE_SIZE
@@ -590,7 +608,7 @@ def test_site_detail_renders_only_first_page_of_history_with_show_more_link():
 
 def test_site_detail_without_older_scans_has_no_show_more_link():
     scans = [_scan(2, status_code=200, duration_ms=10), _scan(1, status_code=200, duration_ms=20)]
-    with patch("web.main.get_site_details", return_value=_detail(scans)):
+    with site_page(_detail(scans)):
         html = client.get("/site/5").text
 
     assert html.count('class="scan-row ') == 2
@@ -600,18 +618,18 @@ def test_site_detail_without_older_scans_has_no_show_more_link():
 def test_site_history_returns_older_scans_in_turbo_frame():
     from web.main import HISTORY_PAGE_SIZE
     scans = [_scan(i, status_code=200, duration_ms=10) for i in range(HISTORY_PAGE_SIZE + 5, 0, -1)]
-    with patch("web.main.get_site_details", return_value=_detail(scans)) as mock_details:
+    with site_page(_detail(scans)) as mock_history:
         response = client.get("/site/5/history")
 
     assert response.status_code == 200
     assert '<turbo-frame id="older-scans">' in response.text
     assert response.text.count('class="scan-row ') == 5
     assert "#5<" in response.text and "#6<" not in response.text   # only scans after the first page
-    mock_details.assert_called_once_with(5)
+    mock_history.assert_called_once_with(5, HISTORY_PAGE_SIZE, 200 - HISTORY_PAGE_SIZE)
 
 
 def test_site_history_db_error_returns_empty_frame():
-    with patch("web.main.get_site_details", return_value={"success": False, "error": "db_select_failed",
+    with site_page({"success": False, "error": "db_select_failed",
                                                           "site": None, "scans": []}):
         response = client.get("/site/5/history")
 
@@ -623,7 +641,7 @@ def test_site_history_db_error_returns_empty_frame():
 def test_all_pages_share_the_same_tracked_head_assets(no_sites):
     import re
     scans = [_scan(2, status_code=200, duration_ms=10), _scan(1, status_code=200, duration_ms=20)]
-    with patch("web.main.get_site_details", return_value=_detail(scans)):
+    with site_page(_detail(scans)):
         pages = [client.get(u).text for u in ("/", "/add-site", "/site/5")]
 
     # Turbo does a full reload when tracked assets differ between pages, so they must match exactly
@@ -634,3 +652,22 @@ def test_all_pages_share_the_same_tracked_head_assets(no_sites):
         scripts = re.findall(r'<script[^>]*page_reloader\.js[^>]*>', html)
         assert len(scripts) == 1                     # loaded once from <head>, not from <body>
         assert html.index(scripts[0]) < html.index("</head>")
+
+
+def test_site_detail_reads_only_first_history_page():
+    from web.main import HISTORY_PAGE_SIZE
+    scans = [_scan(2, status_code=200, duration_ms=10), _scan(1, status_code=200, duration_ms=20)]
+    with site_page(_detail(scans)) as mock_history:
+        client.get("/site/5")
+
+    mock_history.assert_called_once_with(5, 0, HISTORY_PAGE_SIZE)
+
+
+def test_site_detail_chart_query_error_renders_error_banner():
+    scans = [_scan(1, status_code=200, duration_ms=10)]
+    with site_page(_detail(scans)), \
+         patch("web.main.get_chart_series", return_value={"success": False, "error": "db_select_failed", "scans": []}):
+        response = client.get("/site/5")
+
+    assert response.status_code == 200
+    assert "error-banner" in response.text

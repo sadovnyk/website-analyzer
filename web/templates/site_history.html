@@ -1,7 +1,7 @@
 {# Older scans for the "Show older scans" button: Turbo puts this frame in place of the one on the site page. #}
 <turbo-frame id="older-scans">
     <div class="history-timeline history-timeline--more">
-        {% for scan in scans[history_page_size:] %}
+        {% for scan in scans %}
             {% include "_scan_row.html" %}
         {% endfor %}
     </div>
