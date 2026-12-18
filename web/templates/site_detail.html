@@ -264,15 +264,24 @@
                 {% for s in chart_scans %}{{ s.duration_ms if s.duration_ms is not none else 'null' }}{% if not loop.last %}, {% endif %}{% endfor %}
             ]
         };
+
+        // On a Turbo visit, Chart.js and page_reloader.js (which defines initDetailCharts) are inserted as
+        // async scripts and may still be loading when this runs, so wait until both are available.
+        (function drawDetailCharts(data) {
+            function draw() {
+                if (typeof Chart === 'undefined' || !window.SitePulse?.initDetailCharts) return false;
+                window.SitePulse.initDetailCharts(data);
+                return true;
+            }
+            if (draw()) return;
+            let attempts = 0;
+            const timer = setInterval(() => {
+                if (draw() || ++attempts >= 100) clearInterval(timer);   // give up after 5 s
+            }, 50);
+            document.addEventListener('turbo:before-cache', () => clearInterval(timer), {once: true});
+        })(window.SITE_DETAIL_CHART_DATA);
     </script>
 {% endif %}
-<script>
-    document.addEventListener('turbo:load', function () {
-        if (window.SitePulse?.initDetailCharts && window.SITE_DETAIL_CHART_DATA) {
-            window.SitePulse.initDetailCharts(window.SITE_DETAIL_CHART_DATA);
-        }
-    });
-</script>
 <script src="/static/page_reloader.js"></script>
 </body>
 </html>

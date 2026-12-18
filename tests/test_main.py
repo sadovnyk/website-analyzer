@@ -490,7 +490,7 @@ def test_site_detail_single_scan_shows_not_enough_data_note():
         response = client.get("/site/5")
 
     assert "Not enough data yet" in response.text
-    assert "SITE_DETAIL_CHART_DATA" not in response.text.split("<body")[1].split("turbo:load")[0]
+    assert "SITE_DETAIL_CHART_DATA" not in response.text
 
 
 def test_site_detail_site_without_scans_shows_empty_state():
