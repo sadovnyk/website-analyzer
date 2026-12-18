@@ -1,3 +1,4 @@
+import asyncio
 import socket
 import ssl
 from datetime import datetime, timezone
@@ -263,7 +264,7 @@ def test_certificate_uses_connection_timeout(tls):
     _, kwargs = tls.create_connection.call_args
     assert kwargs.get("timeout")
 
-@pytest.mark.parametrize("exception_to_raise", [aiohttp.ClientError, ValueError])
+@pytest.mark.parametrize("exception_to_raise", [aiohttp.ClientError, ValueError, asyncio.TimeoutError])
 async def test_get_geolocation_returns_error_on_exception(fake_http, exception_to_raise):
     fake_http.get("https://ipinfo.io/8.8.8.8/json", exception=exception_to_raise)
 
@@ -424,3 +425,33 @@ def test_unresolvable_hostname_is_rejected(public_dns):
     public_dns.return_value = set()
 
     assert get_normalized_url("https://no-such-host.example.com") == {"url": None, "error": "unsafe_url"}
+
+
+async def test_host_safety_cache_resolves_each_host_once(public_dns):
+    import asyncio
+    from core.security import HostSafetyCache
+    cache = HostSafetyCache()
+
+    results = await asyncio.gather(*(cache.is_safe(f"https://a.com/p{i}") for i in range(10)))
+    await cache.is_safe("https://b.com/")
+
+    assert all(results)
+    assert [c.args for c in public_dns.call_args_list] == [("a.com",), ("b.com",)]
+
+
+async def test_host_safety_cache_reports_unsafe_and_invalid_hosts(public_dns):
+    from core.security import HostSafetyCache
+    public_dns.return_value = {"127.0.0.1"}
+    cache = HostSafetyCache()
+
+    assert await cache.is_safe("http://localhost/") is False
+    assert await cache.is_safe("not a url") is False
+
+
+async def test_get_geolocation_uses_timeout(fake_http):
+    fake_http.get("https://ipinfo.io/8.8.8.8/json", json_data={"country": "US"})
+
+    await get_geolocation("8.8.8.8")
+
+    (_, kwargs) = fake_http.session_class.call_args
+    assert kwargs["timeout"].total == 5

@@ -1,6 +1,6 @@
 services:
   mysql:
-    image: mysql:latest
+    image: mysql:9.7
     container_name: analyzer-mysql
     restart: always
     environment:
@@ -11,7 +11,7 @@ services:
     ports:
       - "127.0.0.1:3307:3306"
     volumes:
-      - ./mysql_data:/var/lib/mysql
+      - mysql_data:/var/lib/mysql
       - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       test: [ "CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent" ]
@@ -20,7 +20,7 @@ services:
       retries: 20
       start_period: 10s
   mongodb:
-    image: mongo:latest
+    image: mongo:9.0
     container_name: analyzer-mongodb
     restart: always
     environment:
@@ -31,7 +31,8 @@ services:
     ports:
       - "127.0.0.1:27018:27017"
     volumes:
-      - ./mongodb_data:/data/db
+      - mongodb_data:/data/db
+      - mongodb_config:/data/configdb
       - ./db/mongo.js:/docker-entrypoint-initdb.d/01-init.js:ro
     healthcheck:
       test: [ "CMD-SHELL", "mongosh --quiet --eval 'db.adminCommand(\"ping\")' -u $$MONGO_INITDB_ROOT_USERNAME -p $$MONGO_INITDB_ROOT_PASSWORD --authenticationDatabase admin" ]
@@ -63,3 +64,4 @@ services:
 volumes:
   mysql_data:
   mongodb_data:
+  mongodb_config:

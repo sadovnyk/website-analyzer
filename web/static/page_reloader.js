@@ -1,4 +1,25 @@
-(function scanOverlay() {
+// Loaded once from <head> (defer) and kept across Turbo visits: per-page setup runs through onPageLoad,
+// global listeners are added only once.
+
+// Runs fn for the current page and again after every Turbo visit. On a full page load Turbo fires
+// turbo:load when the document becomes interactive, which is before deferred scripts run, so the
+// current page is set up right away. A marker on <body> (replaced on every visit) prevents a double run.
+function onPageLoad(name, fn) {
+    const run = () => {
+        const key = 'init' + name;
+        if (!document.body || document.body.dataset[key]) return;
+        document.body.dataset[key] = '1';
+        fn();
+    };
+    document.addEventListener('turbo:load', run);
+    // Turbo caches a copy of <body>; drop the marker so a restored page is set up again.
+    document.addEventListener('turbo:before-cache', () => {
+        if (document.body) delete document.body.dataset['init' + name];
+    });
+    run();
+}
+
+function initScanOverlay() {
     const params = new URLSearchParams(window.location.search);
     if (!params.has('scanning')) return;
 
@@ -29,7 +50,9 @@
         countEl.textContent = secondsLeft;
     }, 1000);
     document.addEventListener('turbo:before-cache', () => clearInterval(timer), {once: true});
-})();
+}
+
+onPageLoad('ScanOverlay', initScanOverlay);
 
 (function siteDetailCharts() {
     window.SitePulse = window.SitePulse || {};
@@ -365,18 +388,20 @@ function showToastError(message) {
         }
     });
 })();
-const addSiteForm = document.getElementById("add-site-form");
-if (addSiteForm) {
-    addSiteForm.addEventListener("submit", function (event) {
+(function normalizeAddSiteUrl() {
+    // Delegated, so it also works when the add-site page is opened through Turbo.
+    // Capture phase: runs before Turbo reads the form data.
+    document.addEventListener("submit", (event) => {
+        if (event.target.id !== "add-site-form") return;
         const urlInput = document.getElementById("url");
-        let value = urlInput.value.trim();
+        if (!urlInput) return;
+        const value = urlInput.value.trim();
 
         if (value && !/^https?:\/\//i.test(value)) {
-            value = "https://" + value;
-            urlInput.value = value;
+            urlInput.value = "https://" + value;
         }
-    });
-}
+    }, true);
+})();
 (function updateEmptyState(){
     if (window.__updateEmptyState) return;
     window.__updateEmptyState = true;

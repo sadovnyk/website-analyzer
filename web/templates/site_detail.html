@@ -5,12 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Details</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
           rel="stylesheet">
-    <link rel="icon" type="image/x-icon" href="{{ url_for('static', path='logo.ico') }}">
-    <link rel="apple-touch-icon" href="{{ url_for('static', path='logo.ico') }}">
-    <link rel="stylesheet" href="/static/app.css">
-    <script src="https://unpkg.com/@hotwired/turbo@8.0.4/dist/turbo.es2017-umd.js"></script>
+    <link rel="icon" type="image/x-icon" href="{{ static_url('logo.ico') }}">
+    <link rel="apple-touch-icon" href="{{ static_url('logo.ico') }}">
+    <link rel="stylesheet" href="{{ static_url('app.css') }}" data-turbo-track="reload">
+    <script src="{{ static_url('vendor/turbo.es2017-umd.js') }}" data-turbo-track="reload"></script>
+    <script src="{{ static_url('page_reloader.js') }}" data-turbo-track="reload" defer></script>
 </head>
 <body class="page-detail">
 <div class="shell-detail">
@@ -175,56 +177,22 @@
             </div>
         {% endif %}
 
-        <h2 class="section-title">Scan history &middot; {{ scans | length }}</h2>
+        <h2 class="section-title">Scan history &middot; {{ total_scans }}</h2>
 
         {% if scans %}
             <div class="history-timeline">
                 {% for scan in scans %}
-                    <div class="scan-row {% if not scan.status_code or scan.status_code >= 500 %}is-error{% elif scan.status_code >= 400 or (scan.ssl_days_left is not none and scan.ssl_days_left < 14) or scan.broken_links %}is-warn{% else %}is-ok{% endif %}">
-                        <div class="scan-card-body">
-                            <div class="scan-row-head">
-                                <span class="scan-id">#{{ scan.scan_id }}</span>
-
-                                {% if scan.status_code %}
-                                    <span class="code-badge {% if scan.status_code < 400 %}code-ok{% elif scan.status_code < 500 %}code-warn{% else %}code-err{% endif %}">{{ scan.status_code }}</span>
-                                {% else %}
-                                    <span class="code-badge code-err">no response</span>
-                                {% endif %}
-
-                                <span class="scan-fact"><span
-                                        class="num">{{ scan.duration_ms if scan.duration_ms is not none else '—' }}</span> ms</span>
-
-                                {% if scan.ssl_days_left is not none %}
-                                    <span class="scan-fact {% if not scan.valid %}err{% elif scan.ssl_days_left < 14 %}warn{% endif %}">SSL <span
-                                            class="num">{{ scan.ssl_days_left }}d</span></span>
-                                {% endif %}
-
-                                {% if scan.broken_links %}
-                                    <span class="broken-toggle has-broken">{{ scan.broken_links | length }} broken link{{ 's' if scan.broken_links | length != 1 else '' }}</span>
-                                {% else %}
-                                    <span class="broken-toggle">no broken links</span>
-                                {% endif %}
-                            </div>
-
-                            {% if scan.broken_links %}
-                                <details class="broken-details">
-                                    <summary class="scan-fact" style="color: var(--azure-bright); margin-top: 8px;">Show
-                                        broken links &darr;
-                                    </summary>
-                                    <div class="broken-list">
-                                        {% for link in scan.broken_links %}
-                                            <div class="broken-item">
-                                                <span class="b-url">{{ link.url }}</span>
-                                                <span class="b-status">{{ link.status or link.error }}</span>
-                                            </div>
-                                        {% endfor %}
-                                    </div>
-                                </details>
-                            {% endif %}
-                        </div>
-                    </div>
+                    {% include "_scan_row.html" %}
                 {% endfor %}
             </div>
+            {% if total_scans > scans | length %}
+                {# Older scans are rendered only on request, which keeps the page small. #}
+                <turbo-frame id="older-scans">
+                    <a class="show-more-scans" href="/site/{{ site.id }}/history">
+                        Show {{ total_scans - scans | length }} older scans &darr;
+                    </a>
+                </turbo-frame>
+            {% endif %}
             <p class="hint-note">Scans are listed newest-first by scan ID. Add a timestamp column to scans for
                 time-based charts.</p>
         {% else %}
@@ -250,7 +218,7 @@
         </div>
     </div>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+    <script src="{{ static_url('vendor/chart.umd.min.js') }}"></script>
 
     <script>
         window.SITE_DETAIL_CHART_DATA = {
@@ -264,15 +232,23 @@
                 {% for s in chart_scans %}{{ s.duration_ms if s.duration_ms is not none else 'null' }}{% if not loop.last %}, {% endif %}{% endfor %}
             ]
         };
+
+        // Chart.js is inserted as an async script on a Turbo visit, and page_reloader.js (which defines
+        // initDetailCharts) is deferred on a full page load: either may still be loading, so wait for both.
+        (function drawDetailCharts(data) {
+            function draw() {
+                if (typeof Chart === 'undefined' || !window.SitePulse?.initDetailCharts) return false;
+                window.SitePulse.initDetailCharts(data);
+                return true;
+            }
+            if (draw()) return;
+            let attempts = 0;
+            const timer = setInterval(() => {
+                if (draw() || ++attempts >= 100) clearInterval(timer);   // give up after 5 s
+            }, 50);
+            document.addEventListener('turbo:before-cache', () => clearInterval(timer), {once: true});
+        })(window.SITE_DETAIL_CHART_DATA);
     </script>
 {% endif %}
-<script>
-    document.addEventListener('turbo:load', function () {
-        if (window.SitePulse?.initDetailCharts && window.SITE_DETAIL_CHART_DATA) {
-            window.SitePulse.initDetailCharts(window.SITE_DETAIL_CHART_DATA);
-        }
-    });
-</script>
-<script src="/static/page_reloader.js"></script>
 </body>
 </html>

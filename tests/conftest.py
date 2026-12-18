@@ -9,6 +9,17 @@ from multidict import CIMultiDict
 PUBLIC_IP = "93.184.216.34"
 
 @pytest.fixture(autouse=True)
+def reset_db_clients():
+    """The MySQL pool and the MongoClient are created once per process; start each test without them."""
+    import core.database as database
+    database._mysql_pool = None
+    database._mongo_client = None
+    yield
+    database._mysql_pool = None
+    database._mongo_client = None
+
+
+@pytest.fixture(autouse=True)
 def public_dns():
     with patch("core.security._resolve_all_ips", return_value={PUBLIC_IP}) as mock:
         yield mock

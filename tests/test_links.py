@@ -251,7 +251,7 @@ async def test_check_links_preserves_order_matching_input_urls(fake_http):
 
 
 async def test_check_links_turns_unexpected_exception_into_error_result(fake_http):
-    async def fake_check_link(session, url, semaphore):
+    async def fake_check_link(session, url, semaphore, host_cache=None):
         if url.endswith("/bad"):
             raise RuntimeError("boom")
         return {"url": url, "status": 200, "error": None}
@@ -373,7 +373,7 @@ async def test_broken_links_propagates_unsafe_url_error(fake_http, public_dns):
 async def test_broken_links_treats_check_link_exception_as_broken():
     mock_extracted = {"status": 200, "error": None, "links": {f"{URL}/weird"}}
 
-    async def fake_check_links(urls):
+    async def fake_check_links(urls, host_cache=None):
         return [{"url": urls[0], "status": None, "error": "unexpected_error"}]
 
     with patch("core.links.extract_links", return_value=mock_extracted), \
@@ -441,3 +441,35 @@ async def test_extract_links_reads_the_whole_page_even_if_it_arrives_in_chunks(f
     result = await extract_links(URL)
 
     assert result["links"] == {"/first", "/last"}
+
+
+async def test_check_links_resolves_each_host_only_once(fake_http, public_dns):
+    urls = [f"{URL}/page-{i}" for i in range(30)]
+    for u in urls:
+        fake_http.head(u, status=200)
+
+    results = await check_links(urls)
+
+    assert all(r["status"] == 200 for r in results)
+    public_dns.assert_called_once_with("www.google.com")
+
+
+async def test_broken_links_reuses_given_page_without_downloading_it_again(fake_http):
+    from core.network import fetch_page
+    fake_http.get(URL, html=html_with_links("/ok"))
+    fake_http.head(f"{URL}/ok", status=200)
+    page = await fetch_page(URL)
+
+    results = await broken_links(URL, page=page)
+
+    assert results["total_links"] == 1
+    assert fake_http.requested("GET") == [URL]   # only the fetch_page request
+
+
+async def test_broken_links_with_failed_page_returns_its_error(fake_http):
+    page = {"url": URL, "status": None, "duration_ms": None, "is_html": False, "soup": None, "error": "timeout"}
+
+    results = await broken_links(URL, page=page)
+
+    assert results["error"] == "timeout"
+    assert fake_http.calls == []

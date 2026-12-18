@@ -1,21 +1,30 @@
 import asyncio
-from core.network import check_status
-from core.security import get_ip, certificate, get_geolocation
+from core.network import fetch_page, status_from_page
+from core.security import get_ip, certificate, get_geolocation, HostSafetyCache
 from core.links import broken_links
 
 
+async def _ip_and_geo(url):
+    # Geolocation needs only the IP, so it starts right after DNS instead of waiting for all checks.
+    ip = await asyncio.to_thread(get_ip, url)
+    return ip, await get_geolocation(ip)
+
+
+async def _status_and_links(url, host_cache):
+    # The page is downloaded and parsed once and shared by the status and broken-links checks.
+    page = await fetch_page(url, host_cache)
+    links = await broken_links(url, page=page, host_cache=host_cache)
+    return status_from_page(page), links
+
+
 async def analyze(url):
+    host_cache = HostSafetyCache()
 
-    status_task = asyncio.create_task(check_status(url))
-    ip_task = asyncio.create_task(asyncio.to_thread(get_ip, url))
-    cert_task = asyncio.create_task(asyncio.to_thread(certificate, url))
-    links_task = asyncio.create_task(broken_links(url))
-
-    status, ip, cert, links = await asyncio.gather(
-        status_task, ip_task, cert_task, links_task
+    (status, links), (ip, geo), cert = await asyncio.gather(
+        _status_and_links(url, host_cache),
+        _ip_and_geo(url),
+        asyncio.to_thread(certificate, url),
     )
-
-    geo = await get_geolocation(ip)
 
     return {
         "status": status,

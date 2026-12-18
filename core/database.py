@@ -1,7 +1,9 @@
 from dotenv import load_dotenv
 import os
+import threading
 import pymysql
 import pymongo
+from dbutils.pooled_db import PooledDB
 from core.logger import get_logger
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
 from urllib.parse import urlparse
@@ -15,7 +17,7 @@ logger = get_logger(__name__)
     retry=retry_if_exception_type(pymysql.err.OperationalError),
     reraise=True
 )
-def get_connection():
+def _new_connection():
     return pymysql.connect(
         port=int(os.environ.get("DB_PORT")),
         host=os.environ.get("DB_HOST"),
@@ -25,8 +27,43 @@ def get_connection():
         charset="utf8mb4",connect_timeout=5
     )
 
+_new_connection.dbapi = pymysql   # lets DBUtils check the driver's thread safety
+
+MYSQL_POOL_MAX_IDLE = 5
+_mysql_pool = None
+_mongo_client = None
+_clients_lock = threading.Lock()
+
+
+def get_connection():
+    """A MySQL connection from a shared pool instead of a new TCP connection per call.
+
+    Use it as before: connection.close() returns it to the pool (rolling back any open
+    transaction), and a dropped connection is re-opened when it is taken from the pool.
+    """
+    global _mysql_pool
+    if _mysql_pool is None:
+        with _clients_lock:
+            if _mysql_pool is None:
+                _mysql_pool = PooledDB(_new_connection, maxcached=MYSQL_POOL_MAX_IDLE, ping=1)
+    return _mysql_pool.connection()
+
+
+def get_mongo_client():
+    """One MongoClient per process: it keeps its own connection pool and is thread-safe."""
+    global _mongo_client
+    if _mongo_client is None:
+        with _clients_lock:
+            if _mongo_client is None:
+                _mongo_client = pymongo.MongoClient(os.environ.get("MONGO_URI"),
+                                                    serverSelectionTimeoutMS=MONGO_TIMEOUT_MS)
+    return _mongo_client
+
 max_active_scan_links = 5
 MONGO_TIMEOUT_MS = 5000
+# The site page shows only the latest scans: the scheduler adds ~100 scans a day per site,
+# and loading the whole history (plus its broken links from Mongo) slows the page down over time.
+SITE_DETAILS_MAX_SCANS = 200
 
 def _cut(value, limit):
     return value[:limit] if isinstance(value, str) else value
@@ -94,11 +131,11 @@ def save_links(scan_id,links_data):
     }
 
     try:
-        with pymongo.MongoClient(os.environ.get("MONGO_URI"), serverSelectionTimeoutMS=MONGO_TIMEOUT_MS) as client:
-            db = os.environ.get("MONGO_DB")
-            collection = os.environ.get("MONGO_CL")
-            client[db][collection].insert_one(my_document)
-            access["success"] = True
+        client = get_mongo_client()
+        db = os.environ.get("MONGO_DB")
+        collection = os.environ.get("MONGO_CL")
+        client[db][collection].insert_one(my_document)
+        access["success"] = True
     except Exception as e:
         logger.error(f"Mongo insert failed for scan_id={scan_id}: {e}")
         access["error"] = "db_insert_failed"
@@ -159,6 +196,32 @@ def get_sites(only_active = False):
 
     return access
 
+def count_sites():
+    """Number of all and of active sites, for the limits checked before adding a site."""
+    access = {
+        "success": False,
+        "error": None,
+        "total": 0,
+        "active": 0
+    }
+    connection = None
+    try:
+        connection = get_connection()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT COUNT(*), COALESCE(SUM(is_active), 0) FROM sites")
+            total, active = cursor.fetchone()
+            access["total"] = int(total)
+            access["active"] = int(active)
+            access["success"] = True
+    except Exception as e:
+        access["error"] = "db_select_failed"
+        logger.error(f"count_sites failed: {e!r}")
+    finally:
+        if connection:
+            connection.close()
+
+    return access
+
 def add_site_db(url):
     access = {
         "success": False,
@@ -186,108 +249,157 @@ def add_site_db(url):
 
     return access
 
-def get_site_details(site_id):
+SCAN_COLUMNS = """
+    id AS scan_id, status_code, title, description, duration_ms, status_error,
+    ip, country, city, org, geo_error, ssl_days_left, valid, cert_error,
+    total_links, links_error, scanned_at
+"""
+
+
+def get_site(site_id):
+    access = {
+        "success": False,
+        "error": None,
+        "site": None
+    }
+    connection = None
+    try:
+        connection = get_connection()
+        with connection.cursor(pymysql.cursors.DictCursor) as cursor:
+            cursor.execute("SELECT id, url, is_active, added_at FROM sites WHERE id = %s", (site_id,))
+            site = cursor.fetchone()
+        if site is None:
+            access["error"] = "site_not_found"
+        else:
+            access["site"] = site
+            access["success"] = True
+    except Exception as e:
+        access["error"] = "db_select_failed"
+        logger.error(f"get_site failed: {e!r}")
+    finally:
+        if connection:
+            connection.close()
+
+    return access
+
+
+def get_chart_series(site_id, limit=SITE_DETAILS_MAX_SCANS):
+    """The latest scans of a site, newest first, with only the fields the charts need."""
+    access = {
+        "success": False,
+        "error": None,
+        "scans": []
+    }
+    connection = None
+    try:
+        connection = get_connection()
+        with connection.cursor(pymysql.cursors.DictCursor) as cursor:
+            cursor.execute(
+                "SELECT id AS scan_id, status_code, duration_ms, scanned_at FROM scans "
+                "WHERE site_id = %s ORDER BY id DESC LIMIT %s",
+                (site_id, limit)
+            )
+            access["scans"] = list(cursor.fetchall())
+        access["success"] = True
+    except Exception as e:
+        access["error"] = "db_select_failed"
+        logger.error(f"get_chart_series failed: {e!r}")
+    finally:
+        if connection:
+            connection.close()
+
+    return access
+
+
+def get_scan_history(site_id, offset, limit):
+    """One page of a site's scans, newest first, with all fields and their broken links from Mongo."""
     access = {
         "success": False,
         "error": None,
         "links_unavailable": False,
-        "site": None,
         "scans": []
     }
-
     connection = None
-
     try:
         connection = get_connection()
         with connection.cursor(pymysql.cursors.DictCursor) as cursor:
-            query = """
-                    SELECT sites.id AS site_id,
-                           sites.url,
-                           sites.is_active,
-                           sites.added_at,
-                           scans.id AS scan_id,
-                           scans.status_code,
-                           scans.title,
-                           scans.description,
-                           scans.duration_ms,
-                           scans.status_error,
-                           scans.ip,
-                           scans.country,
-                           scans.city,
-                           scans.org,
-                           scans.geo_error,
-                           scans.ssl_days_left,
-                           scans.valid,
-                           scans.cert_error,
-                           scans.total_links,
-                           scans.links_error,
-                           scans.scanned_at
-                    FROM sites
-                             LEFT JOIN scans ON sites.id = scans.site_id
-                    WHERE sites.id = %s
-                    ORDER BY scans.id DESC
-                    """
-            values = (site_id,)
-            cursor.execute(query, values)
-            rows = cursor.fetchall()
-
-            if not rows:
-                access["error"] = "site_not_found"
-                return access
-
-            parsed_url = rows[0]["url"] if rows[0]["url"] else ""
-            clean_domain = urlparse(parsed_url).netloc if parsed_url else ""
-            access["site"] = {
-                "id": rows[0]["site_id"],
-                "url": rows[0]["url"],
-                "is_active": rows[0]["is_active"],
-                "added_at": rows[0]["added_at"],
-            }
-            scan_ids = []
-
-            for row in rows:
-                if row["scan_id"] is not None:
-                    scan_ids.append(row["scan_id"])
-                    access["scans"].append({
-                        "scan_id": row["scan_id"],
-                        "status_code": row["status_code"],
-                        "title": row["title"],
-                        "description": row["description"],
-                        "duration_ms": row["duration_ms"],
-                        "status_error": row["status_error"],
-                        "ip": row["ip"],
-                        "country": row["country"],
-                        "city": row["city"],
-                        "org": row["org"],
-                        "geo_error": row["geo_error"],
-                        "ssl_days_left": row["ssl_days_left"],
-                        "valid": row["valid"],
-                        "cert_error": row["cert_error"],
-                        "total_links": row["total_links"],
-                        "links_error": row["links_error"],
-                        "scanned_at": row["scanned_at"],
-                        "broken_links": [],
-                    })
-            access["success"] = True
-
-    except Exception:
+            cursor.execute(
+                f"SELECT {SCAN_COLUMNS} FROM scans WHERE site_id = %s ORDER BY id DESC LIMIT %s OFFSET %s",
+                (site_id, limit, offset)
+            )
+            access["scans"] = [dict(row, broken_links=[]) for row in cursor.fetchall()]
+        access["success"] = True
+    except Exception as e:
         access["error"] = "db_select_failed"
+        logger.error(f"get_scan_history failed: {e!r}")
         return access
     finally:
         if connection:
             connection.close()
 
-    if scan_ids:
-        try:
-            with pymongo.MongoClient(os.environ.get("MONGO_URI"), serverSelectionTimeoutMS=MONGO_TIMEOUT_MS) as client:
-                db = os.environ.get("MONGO_DB")
-                collection = os.environ.get("MONGO_CL")
-                mongo_results = client[db][collection].find({"my_sql_scan_id": {"$in": scan_ids}})
-                broken_links_map = {doc["my_sql_scan_id"]: doc.get("broken_links", []) for doc in mongo_results}
-                for scan in access["scans"]:
-                    scan["broken_links"] = broken_links_map.get(scan["scan_id"], [])
-        except Exception:
-            access["links_unavailable"] = True
+    if access["scans"]:
+        access["links_unavailable"] = not _attach_broken_links(access["scans"])
+
+    return access
+
+
+def _attach_broken_links(scans):
+    """Fill scan["broken_links"] from Mongo. Returns False if Mongo could not be read."""
+    try:
+        collection = get_mongo_client()[os.environ.get("MONGO_DB")][os.environ.get("MONGO_CL")]
+        scan_ids = [scan["scan_id"] for scan in scans]
+        docs = collection.find({"my_sql_scan_id": {"$in": scan_ids}})
+        broken_links_map = {doc["my_sql_scan_id"]: doc.get("broken_links", []) for doc in docs}
+    except Exception as e:
+        logger.error(f"Reading broken links from Mongo failed: {e!r}")
+        return False
+
+    for scan in scans:
+        scan["broken_links"] = broken_links_map.get(scan["scan_id"], [])
+    return True
+
+
+def delete_old_scans(retention_days, batch_size=1000):
+    """Delete scans older than retention_days from MySQL and their broken links from Mongo.
+
+    Works in batches so the first run on a large database does not hold long locks. Mongo documents
+    are deleted first: if that fails, the scans stay and are retried on the next run.
+    Returns the number of deleted scans.
+    """
+    access = {
+        "success": False,
+        "error": None,
+        "deleted": 0
+    }
+    connection = None
+    try:
+        connection = get_connection()
+        collection = get_mongo_client()[os.environ.get("MONGO_DB")][os.environ.get("MONGO_CL")]
+        while True:
+            with connection.cursor() as cursor:
+                # ids grow with time, so the oldest scans are at the start of the primary key
+                cursor.execute(
+                    "SELECT id FROM scans WHERE scanned_at < NOW() - INTERVAL %s DAY ORDER BY id LIMIT %s",
+                    (retention_days, batch_size)
+                )
+                ids = [row[0] for row in cursor.fetchall()]
+                if not ids:
+                    break
+
+                collection.delete_many({"my_sql_scan_id": {"$in": ids}})
+                placeholders = ", ".join(["%s"] * len(ids))
+                cursor.execute(f"DELETE FROM scans WHERE id IN ({placeholders})", ids)
+            connection.commit()
+            access["deleted"] += len(ids)
+            if len(ids) < batch_size:
+                break
+        access["success"] = True
+    except Exception as e:
+        access["error"] = "db_delete_failed"
+        logger.error(f"delete_old_scans failed: {e!r}")
+    finally:
+        if connection:
+            connection.close()
 
     return access
 
@@ -336,8 +448,8 @@ def toggle_site_active(site_id):
 
             is_currently_active = row[0]
             if not is_currently_active:
-                all_active_sites = get_sites(only_active=True)
-                if len(all_active_sites["result"]) >= max_active_scan_links:
+                cursor.execute("SELECT COUNT(*) FROM sites WHERE is_active = TRUE")
+                if cursor.fetchone()[0] >= max_active_scan_links:
                     access["error"] = "total_active_links_reached"
                     return access
 
@@ -368,17 +480,16 @@ def check_mysql_connection():
     return True
 
 
+MONGO_HEALTH_TIMEOUT_S = 2
+
+
 def check_mongo_connection():
-    client = None
     try:
-        client = pymongo.MongoClient(os.environ.get("MONGO_URI"),serverSelectionTimeoutMS=2000)
-        client.admin.command('ping')
+        with pymongo.timeout(MONGO_HEALTH_TIMEOUT_S):   # don't wait the full MONGO_TIMEOUT_MS
+            get_mongo_client().admin.command('ping')
     except Exception:
         logger.warning("Mongo health check: connection failed")
         return False
-    finally:
-        if client:
-            client.close()
     return True
 
 def toggle_site_pin(site_id):

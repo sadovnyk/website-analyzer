@@ -1,16 +1,22 @@
 import asyncio
+import os
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 from fastapi import Request, BackgroundTasks, FastAPI, Form, Response, status
-from core.database import get_sites,add_site_db,get_site_details,delete_site,toggle_site_active,check_mysql_connection,check_mongo_connection, toggle_site_pin, max_active_scan_links
+from fastapi.middleware.gzip import GZipMiddleware
+from core.database import get_sites,count_sites,add_site_db,get_site,get_chart_series,get_scan_history,SITE_DETAILS_MAX_SCANS,delete_site,toggle_site_active,check_mysql_connection,check_mongo_connection, toggle_site_pin, max_active_scan_links
 from core.scan_runner import scan_one_site
 from starlette.responses import RedirectResponse
 from urllib.parse import quote, urlparse
 from web.errors import get_user_message
-from core.security import get_normalized_url, is_safe_host
+from core.security import get_normalized_url
 
 max_total_scan_links = 50
+# The site page renders this many scans in the history list; older ones load on request.
+HISTORY_PAGE_SIZE = 30
 app = FastAPI()
+# Compress HTML, CSS and JS (Turbo and Chart.js are ~200 KB each uncompressed).
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 @app.middleware("http")
 async def block_cross_site_posts(request: Request, call_next):
@@ -20,8 +26,36 @@ async def block_cross_site_posts(request: Request, call_next):
             return Response("Cross-site request blocked", status_code=403)
     return await call_next(request)
 
+STATIC_DIR = "web/static"
+STATIC_MAX_AGE_SECONDS = 365 * 24 * 3600
+
+
+def static_url(path):
+    """URL of a static file with a version taken from its modification time and size.
+
+    The version changes whenever the file changes, so browsers can cache it for a long time
+    and still pick up a new version right away.
+    """
+    try:
+        st = os.stat(os.path.join(STATIC_DIR, path))
+        return f"/static/{path}?v={st.st_mtime_ns:x}{st.st_size:x}"
+    except OSError:
+        return f"/static/{path}"
+
+
+class CachedStaticFiles(StaticFiles):
+    """Versioned requests (?v=...) are cached by the browser; the rest are revalidated as before."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304) and b"v=" in scope.get("query_string", b""):
+            response.headers["Cache-Control"] = f"public, max-age={STATIC_MAX_AGE_SECONDS}, immutable"
+        return response
+
+
 templates = Jinja2Templates(directory="web/templates")
-app.mount("/static", StaticFiles(directory="web/static"), name="static")
+templates.env.globals["static_url"] = static_url
+app.mount("/static", CachedStaticFiles(directory=STATIC_DIR), name="static")
 @app.get("/")
 async def root(request: Request):
     result = await asyncio.to_thread(get_sites)
@@ -45,18 +79,14 @@ async def add_site_post(request: Request,background_tasks: BackgroundTasks,url: 
         error_message = dict_url["error"]
         return templates.TemplateResponse(request=request, name="add_site.html",
                                           context={"request": request, "error": get_user_message(error_message)})
+    # get_normalized_url has already checked the host with is_safe_host
     checked_url = dict_url["url"]
 
-    if not await asyncio.to_thread(is_safe_host, checked_url):
-        return templates.TemplateResponse(request=request, name="add_site.html",
-                                          context={"request": request, "error": get_user_message("unsafe_url")})
-
-    all_sites = await asyncio.to_thread(get_sites)
-    if len(all_sites["result"]) >= max_total_scan_links:
+    counts = await asyncio.to_thread(count_sites)
+    if counts["total"] >= max_total_scan_links:
         return templates.TemplateResponse(request=request, name="add_site.html",
                                           context={"request": request, "error": get_user_message("total_links_reached")})
-    active_sites = await asyncio.to_thread(get_sites, True)
-    if len(active_sites["result"]) >= max_active_scan_links:
+    if counts["active"] >= max_active_scan_links:
         return templates.TemplateResponse(request=request, name="add_site.html",
                                           context={"request": request, "error": get_user_message("total_active_links_reached")})
     result = await asyncio.to_thread(add_site_db, checked_url)
@@ -70,15 +100,33 @@ async def add_site_post(request: Request,background_tasks: BackgroundTasks,url: 
 
 @app.get("/site/{site_id}")
 async def site_detail(request: Request, site_id: int):
-    result = await asyncio.to_thread(get_site_details, site_id)
-    if result["success"] is True:
-        chart_data = list(reversed(result["scans"]))
-        return templates.TemplateResponse(request=request,name="site_detail.html",
-                                          context={"request": request, "site":result["site"],"scans":result["scans"],"chart_scans": chart_data, "error": None,
-                                                   "links_unavailable": result.get("links_unavailable", False)})
-    else:
-        return templates.TemplateResponse(request=request,name="site_detail.html",
-                                          context={"request": request, "site": None, "error": get_user_message(result["error"]),"scans":[],"chart_scans": []})
+    site_result, chart_result, history_result = await asyncio.gather(
+        asyncio.to_thread(get_site, site_id),
+        asyncio.to_thread(get_chart_series, site_id),
+        asyncio.to_thread(get_scan_history, site_id, 0, HISTORY_PAGE_SIZE),
+    )
+    error = next((r["error"] for r in (site_result, chart_result, history_result) if r["success"] is not True), None)
+    if error is not None:
+        return templates.TemplateResponse(request=request, name="site_detail.html",
+                                          context={"request": request, "site": None, "error": get_user_message(error),
+                                                   "scans": [], "chart_scans": [], "total_scans": 0})
+
+    chart_scans = chart_result["scans"]   # up to SITE_DETAILS_MAX_SCANS, newest first
+    return templates.TemplateResponse(request=request, name="site_detail.html",
+                                      context={"request": request, "site": site_result["site"], "error": None,
+                                               "scans": history_result["scans"],   # first page of the history
+                                               "total_scans": len(chart_scans),
+                                               "chart_scans": list(reversed(chart_scans)),
+                                               "links_unavailable": history_result["links_unavailable"]})
+
+@app.get("/site/{site_id}/history")
+async def site_history(request: Request, site_id: int):
+    """Scans after the first HISTORY_PAGE_SIZE, for the "Show older scans" frame on the site page."""
+    result = await asyncio.to_thread(get_scan_history, site_id, HISTORY_PAGE_SIZE,
+                                     SITE_DETAILS_MAX_SCANS - HISTORY_PAGE_SIZE)
+    scans = result["scans"] if result["success"] is True else []
+    return templates.TemplateResponse(request=request, name="site_history.html",
+                                      context={"request": request, "scans": scans})
 
 @app.post("/site/{site_id}/delete")
 async def delete_site_route(request: Request, site_id: int):

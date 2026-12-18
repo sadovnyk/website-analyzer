@@ -5,12 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SitePulse</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
           rel="stylesheet">
-    <link rel="icon" type="image/x-icon" href="{{ url_for('static', path='logo.ico') }}">
-    <link rel="apple-touch-icon" href="{{ url_for('static', path='logo.ico') }}">
-    <link rel="stylesheet" href="/static/app.css">
-    <script src="https://unpkg.com/@hotwired/turbo@8.0.4/dist/turbo.es2017-umd.js"></script>
+    <link rel="icon" type="image/x-icon" href="{{ static_url('logo.ico') }}">
+    <link rel="apple-touch-icon" href="{{ static_url('logo.ico') }}">
+    <link rel="stylesheet" href="{{ static_url('app.css') }}" data-turbo-track="reload">
+    <script src="{{ static_url('vendor/turbo.es2017-umd.js') }}" data-turbo-track="reload"></script>
+    <script src="{{ static_url('page_reloader.js') }}" data-turbo-track="reload" defer></script>
 </head>
 <body class="page-index">
 <div class="shell">
@@ -179,6 +181,5 @@
     </div>
 </div>
 
-<script src="/static/page_reloader.js"></script>
 </body>
 </html>

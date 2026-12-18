@@ -2,7 +2,5 @@
 __pycache__/
 *.pyc
 .git/
-mysql_data/
-mongodb_data/
 logs/
 .env
