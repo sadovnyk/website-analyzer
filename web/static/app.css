@@ -299,8 +299,9 @@ header {
     height: 210px;
     opacity: 0;
     transform: translateY(8px);
-    animation: rise-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    animation-delay: calc(var(--i, 0) * 45ms);
+    animation: rise-in 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    /* Stagger only the first 8 cards: the rest appear together, so the page is in place within ~0.5 s. */
+    animation-delay: calc(min(var(--i, 0), 8) * 25ms);
     transition: border-color 0.15s ease, transform 0.15s ease;
     contain: layout paint;
 }
