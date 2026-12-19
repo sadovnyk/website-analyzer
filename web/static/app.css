@@ -65,10 +65,12 @@ body.page-index::before {
     inset: -15%;
     z-index: -1;
     pointer-events: none;
-    background: radial-gradient(38% 32% at 18% 18%, rgba(79, 163, 255, 0.20), transparent 70%),
-    radial-gradient(32% 28% at 84% 12%, rgba(111, 227, 168, 0.14), transparent 70%),
-    radial-gradient(34% 34% at 55% 92%, rgba(240, 196, 100, 0.10), transparent 72%);
-    filter: blur(70px);
+    /* No filter: blur() here: a large blurred fixed layer is redrawn on every animation frame in Chrome.
+       Wide gradient falloff gives the same soft look; the animation only moves the layer (compositor-only). */
+    background: radial-gradient(48% 42% at 18% 18%, rgba(79, 163, 255, 0.16), rgba(79, 163, 255, 0.05) 45%, transparent 80%),
+    radial-gradient(42% 38% at 84% 12%, rgba(111, 227, 168, 0.11), rgba(111, 227, 168, 0.035) 45%, transparent 80%),
+    radial-gradient(44% 44% at 55% 92%, rgba(240, 196, 100, 0.08), rgba(240, 196, 100, 0.025) 45%, transparent 82%);
+    will-change: transform;
     animation: aurora-drift 24s ease-in-out infinite alternate;
 }
 
@@ -217,15 +219,25 @@ header {
     height: 9px;
     border-radius: 50%;
     background: var(--azure);
-    box-shadow: 0 0 0 0 rgba(79, 163, 255, 0.55);
-    animation: pulse 2.2s infinite;
     flex-shrink: 0;
+    position: relative;
+}
+
+/* The ring is a separate layer that only scales and fades: no repaint on each frame. */
+.pulse-dot::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: rgba(79, 163, 255, 0.5);
+    animation: pulse 2.2s infinite;
+    will-change: transform, opacity;
 }
 
 @keyframes pulse {
-    0% { box-shadow: 0 0 0 0 rgba(79, 163, 255, 0.5); }
-    70% { box-shadow: 0 0 0 8px rgba(79, 163, 255, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(79, 163, 255, 0); }
+    0% { transform: scale(1); opacity: 1; }
+    70% { transform: scale(2.8); opacity: 0; }
+    100% { transform: scale(2.8); opacity: 0; }
 }
 
 .btn {
@@ -290,6 +302,7 @@ header {
     animation: rise-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     animation-delay: calc(var(--i, 0) * 45ms);
     transition: border-color 0.15s ease, transform 0.15s ease;
+    contain: layout paint;
 }
 
 @keyframes rise-in {
@@ -622,8 +635,6 @@ header {
     position: fixed;
     inset: 0;
     background: rgba(10, 10, 12, 0.88);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -635,6 +646,9 @@ header {
 
 #scan-overlay.is-visible {
     opacity: 1;
+    /* Blur only while shown: a hidden full-screen backdrop-filter still costs a pass per frame. */
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     pointer-events: all;
 }
 
@@ -789,7 +803,7 @@ header {
     text-decoration: none;
     background: transparent;
     color: var(--text-dim);
-    transition: all 0.15s ease;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
     font-family: var(--sans), sans-serif;;
 }
 
@@ -933,7 +947,7 @@ header {
     background: transparent;
     color: var(--text-faint);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
     flex-shrink: 0;
 }
 
@@ -980,8 +994,6 @@ header {
     position: fixed;
     inset: 0;
     background: rgba(10, 10, 12, 0.88);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -995,6 +1007,8 @@ header {
 #chart-modal.is-visible {
     opacity: 1;
     pointer-events: all;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
 }
 
 .chart-modal-card {
@@ -1037,7 +1051,7 @@ header {
     color: var(--text-dim);
     cursor: pointer;
     font-size: 0.9rem;
-    transition: all 0.15s ease;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .chart-modal-close:hover {

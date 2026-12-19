@@ -66,6 +66,13 @@ onPageLoad('ScanOverlay', initScanOverlay);
     let durationChart = null;
     let modalChart = null;
 
+    // Up to 200 scans are drawn: point markers only make sense on short series.
+    const MAX_POINTS_WITH_MARKERS = 50;
+
+    function pointRadius(data, radius) {
+        return data.labels.length > MAX_POINTS_WITH_MARKERS ? 0 : radius;
+    }
+
     function baseScales(gridColor) {
         return {
             x: {grid: {color: gridColor}, ticks: {maxTicksLimit: 6}},
@@ -100,7 +107,9 @@ onPageLoad('ScanOverlay', initScanOverlay);
                     backgroundColor: colors.greenDim,
                     fill: true,
                     borderWidth: 2,
-                    pointRadius: 3,
+                    pointRadius: pointRadius(data, 3),
+                    pointHoverRadius: 4,
+                    pointHitRadius: 6,
                     pointBackgroundColor: (ctx) =>
                         ctx.raw === 1 ? colors.green : colors.red,
                 }],
@@ -108,7 +117,8 @@ onPageLoad('ScanOverlay', initScanOverlay);
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                animation: {duration: 500, easing: 'easeOutQuart'},
+                animation: false,
+                normalized: true,
                 plugins: {legend: {display: false}},
                 scales: {
                     ...baseScales(colors.grid),
@@ -141,7 +151,9 @@ onPageLoad('ScanOverlay', initScanOverlay);
                     fill: true,
                     tension: 0.25,
                     borderWidth: 2,
-                    pointRadius: 2,
+                    pointRadius: pointRadius(data, 2),
+                    pointHoverRadius: 4,
+                    pointHitRadius: 6,
                     pointBackgroundColor: colors.azure,
                     spanGaps: true,
                 }],
@@ -149,7 +161,8 @@ onPageLoad('ScanOverlay', initScanOverlay);
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                animation: {duration: 500, easing: 'easeOutQuart'},
+                animation: false,
+                normalized: true,
                 plugins: {legend: {display: false}},
                 scales: {
                     ...baseScales(colors.grid),
