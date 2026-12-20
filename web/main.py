@@ -6,7 +6,8 @@ from fastapi import Request, BackgroundTasks, FastAPI, Form, Response, status
 from fastapi.middleware.gzip import GZipMiddleware
 from core.database import get_sites,count_sites,add_site_db,get_site,get_chart_series,get_scan_history,SITE_DETAILS_MAX_SCANS,delete_site,toggle_site_active,check_mysql_connection,check_mongo_connection, toggle_site_pin, max_active_scan_links
 from core.scan_runner import scan_one_site
-from starlette.responses import RedirectResponse
+from core.scan_status import start_scan, get_scan_status
+from starlette.responses import RedirectResponse, JSONResponse
 from urllib.parse import quote, urlparse
 from web.errors import get_user_message, get_scan_message
 from core.security import get_normalized_url
@@ -92,8 +93,9 @@ async def add_site_post(request: Request,background_tasks: BackgroundTasks,url: 
                                           context={"request": request, "error": get_user_message("total_active_links_reached")})
     result = await asyncio.to_thread(add_site_db, checked_url)
     if result["success"] is True:
-        background_tasks.add_task(scan_one_site, checked_url, result["last_id"])
-        return RedirectResponse(url=f"/?scanning=1&url={quote(checked_url)}", status_code=303)
+        site_id = result["last_id"]
+        background_tasks.add_task(scan_one_site, checked_url, site_id, start_scan(site_id))
+        return RedirectResponse(url=f"/?scanning={site_id}&url={quote(checked_url)}", status_code=303)
     else:
 
         return templates.TemplateResponse(request=request, name="add_site.html",
@@ -128,6 +130,14 @@ async def site_history(request: Request, site_id: int):
     scans = result["scans"] if result["success"] is True else []
     return templates.TemplateResponse(request=request, name="site_history.html",
                                       context={"request": request, "scans": scans})
+
+@app.get("/site/{site_id}/scan-status")
+async def scan_status(site_id: int):
+    """Progress of a scan started by "Add site", polled by the scan overlay. Small and never cached."""
+    result = get_scan_status(site_id)
+    if result.get("error"):
+        result["message"] = get_user_message(result["error"])
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 @app.post("/site/{site_id}/delete")
 async def delete_site_route(request: Request, site_id: int):

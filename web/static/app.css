@@ -691,22 +691,57 @@ header {
     margin-bottom: 18px;
 }
 
-.countdown-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: center;
-    gap: 8px;
-    font-family: var(--mono), sans-serif;
+.scan-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    text-align: left;
+    font-size: 0.85rem;
     color: var(--text-faint);
-    font-size: 0.8rem;
 }
 
-#scan-countdown {
-    font-size: 1.6rem;
-    font-weight: 700;
-    color: var(--azure);
-    min-width: 1.2ch;
+.scan-steps li {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 4px 0;
+}
+
+.scan-steps li::before {
+    content: "\2022";
+    width: 1em;
     text-align: center;
+}
+
+.scan-steps li.is-done {
+    color: var(--text);
+}
+
+.scan-steps li.is-done::before {
+    content: "\2713";
+    color: var(--green);
+}
+
+#scan-links-count {
+    margin-left: auto;
+    font-family: var(--mono), sans-serif;
+    font-size: 0.78rem;
+    color: var(--text-dim);
+}
+
+.scan-message {
+    margin: 16px 0 0;
+    font-size: 0.82rem;
+    color: var(--red);
+}
+
+.scan-card.is-finished .spinner {
+    animation: none;
+    border-top-color: var(--green);
+}
+
+.scan-card.is-failed .spinner {
+    border-top-color: var(--red);
 }
 
 .site-logo {

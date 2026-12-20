@@ -473,3 +473,13 @@ async def test_broken_links_with_failed_page_returns_its_error(fake_http):
 
     assert results["error"] == "timeout"
     assert fake_http.calls == []
+
+
+async def test_check_links_reports_progress_after_each_link(fake_http):
+    fake_http.head(f"{URL}/a", status=200)
+    fake_http.head(f"{URL}/b", status=404)
+    calls = []
+
+    await check_links([f"{URL}/a", f"{URL}/b"], on_progress=lambda checked, total: calls.append((checked, total)))
+
+    assert calls == [(0, 2), (1, 2), (2, 2)]

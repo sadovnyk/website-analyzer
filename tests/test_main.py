@@ -3,6 +3,7 @@ import pytest
 from unittest.mock import patch, MagicMock
 from starlette.testclient import TestClient
 from urllib.parse import quote
+from core.scan_status import start_scan
 from web.main import app, add_site_post, max_active_scan_links, max_total_scan_links
 
 from starlette.requests import Request
@@ -314,7 +315,36 @@ def test_add_site_post_success_saves_normalized_url_and_schedules_scan(no_sites)
 
     assert response.status_code == 303
     mock_add.assert_called_once_with("https://example.com/page")
-    mock_scan.assert_awaited_once_with("https://example.com/page", 7)
+    mock_scan.assert_awaited_once()
+    url, site_id, progress = mock_scan.await_args.args
+    assert (url, site_id, progress.site_id) == ("https://example.com/page", 7, 7)
+    assert response.headers["location"].startswith("/?scanning=7&")
+
+
+def test_scan_status_reports_progress_of_a_started_scan():
+    progress = start_scan(31)
+    progress.step_done("page")
+    progress.links_checked(3, 10)
+
+    data = client.get("/site/31/scan-status").json()
+
+    assert data["state"] == "running"
+    assert data["steps"]["page"] is True and data["steps"]["ssl"] is False
+    assert data["links"] == {"checked": 3, "total": 10}
+
+
+def test_scan_status_of_failed_scan_has_readable_message():
+    start_scan(32).finish("scan_failed")
+
+    response = client.get("/site/32/scan-status")
+
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["state"] == "failed"
+    assert "could not be completed" in response.json()["message"]
+
+
+def test_scan_status_of_unknown_scan():
+    assert client.get("/site/99999/scan-status").json() == {"state": "unknown"}
 
 
 @pytest.mark.parametrize("url, expected_message", [

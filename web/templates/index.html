@@ -170,14 +170,18 @@
     </div>
 </div>
 
-<div id="scan-overlay">
+<div id="scan-overlay" role="dialog" aria-modal="true" aria-labelledby="scan-title">
     <div class="scan-card">
         <div class="spinner" aria-hidden="true"></div>
-        <h2>Running first scan</h2>
+        <h2 id="scan-title">Running first scan</h2>
         <div class="target" id="scan-target-url"></div>
-        <div class="countdown-row">
-            reloading in <span id="scan-countdown">5</span>s
-        </div>
+        <ul class="scan-steps" aria-live="polite">
+            <li data-step="page">Page and status</li>
+            <li data-step="ssl">SSL certificate</li>
+            <li data-step="geo">IP and location</li>
+            <li data-step="links">Links <span id="scan-links-count"></span></li>
+        </ul>
+        <p class="scan-message" id="scan-message" hidden></p>
     </div>
 </div>
 

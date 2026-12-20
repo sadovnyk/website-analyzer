@@ -19,37 +19,85 @@ function onPageLoad(name, fn) {
     run();
 }
 
+// Shows the progress of the scan started by "Add site" (?scanning=<site id>) by asking the server
+// for its status about once a second, and reloads the page when the scan has finished.
 function initScanOverlay() {
     const params = new URLSearchParams(window.location.search);
-    if (!params.has('scanning')) return;
+    const siteId = params.get('scanning');
+    if (!siteId) return;
 
     const overlay = document.getElementById('scan-overlay');
-    const countEl = document.getElementById('scan-countdown');
+    if (!overlay) return;
+    const card = overlay.querySelector('.scan-card');
     const urlEl = document.getElementById('scan-target-url');
-    if (!overlay || !countEl) return;
+    const linksEl = document.getElementById('scan-links-count');
+    const messageEl = document.getElementById('scan-message');
 
-    const targetUrl = params.get('url') || 'your site';
-    if (urlEl) urlEl.textContent = targetUrl;
-
+    if (urlEl) urlEl.textContent = params.get('url') || 'your site';
     overlay.classList.add('is-visible');
     document.body.style.overflow = 'hidden';
 
-    const START_SECONDS = 5;
-    let secondsLeft = START_SECONDS;
-    countEl.textContent = secondsLeft;
+    const POLL_MS = 1000;
+    const GIVE_UP_MS = 120000;   // the scan keeps running on the server; the page just stops waiting
+    const startedAt = Date.now();
+    let timer = null;
+    let stopped = false;
 
-    const timer = setInterval(() => {
-        secondsLeft -= 1;
+    const reload = () => {
+        stopped = true;
+        const path = window.location.pathname;
+        if (window.Turbo) window.Turbo.visit(path, {action: 'replace'});
+        else window.location.replace(path);
+    };
 
-        if (secondsLeft <= 0) {
-            clearInterval(timer);
-            window.location.replace(window.location.pathname);
-            return;
+    const render = (status) => {
+        const steps = status.steps || {};
+        overlay.querySelectorAll('[data-step]').forEach((li) => {
+            li.classList.toggle('is-done', steps[li.dataset.step] === true);
+        });
+        if (linksEl) {
+            const links = status.links;
+            linksEl.textContent = links && links.total ? `${links.checked}/${links.total}` : '';
         }
+    };
 
-        countEl.textContent = secondsLeft;
-    }, 1000);
-    document.addEventListener('turbo:before-cache', () => clearInterval(timer), {once: true});
+    const poll = async () => {
+        if (stopped) return;
+        if (Date.now() - startedAt > GIVE_UP_MS) return reload();
+        let status = null;
+        try {
+            const response = await fetch(`/site/${encodeURIComponent(siteId)}/scan-status`,
+                {headers: {Accept: 'application/json'}, cache: 'no-store'});
+            if (response.ok) status = await response.json();
+        } catch (e) {
+            // network hiccup: try again on the next tick
+        }
+        if (stopped) return;
+
+        if (status) {
+            if (status.state === 'unknown') return reload();   // e.g. the server was restarted
+            render(status);
+            if (status.state === 'done') {
+                card.classList.add('is-finished');
+                timer = setTimeout(reload, 400);   // let the last checkmark show
+                return;
+            }
+            if (status.state === 'failed') {
+                card.classList.add('is-finished', 'is-failed');
+                messageEl.textContent = status.message || 'The scan could not be completed.';
+                messageEl.hidden = false;
+                timer = setTimeout(reload, 3000);
+                return;
+            }
+        }
+        timer = setTimeout(poll, POLL_MS);
+    };
+
+    poll();
+    document.addEventListener('turbo:before-cache', () => {
+        stopped = true;
+        clearTimeout(timer);
+    }, {once: true});
 }
 
 onPageLoad('ScanOverlay', initScanOverlay);

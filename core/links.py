@@ -74,11 +74,26 @@ async def check_link(session, url, semaphore, host_cache=None):
             return access
 
 
-async def check_links(urls, host_cache=None):
+async def check_links(urls, host_cache=None, on_progress=None):
+    """Check urls concurrently. on_progress(checked, total) is called after each finished check."""
     host_cache = host_cache or HostSafetyCache()
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_LINK_CHECKS)
+    checked = 0
+
+    async def check_and_count(session, link):
+        nonlocal checked
+        try:
+            return await check_link(session, link, semaphore, host_cache)
+        finally:
+            checked += 1
+            on_progress(checked, len(urls))
+
     async with aiohttp.ClientSession(headers=HEADERS) as session:
-        links = [check_link(session, link, semaphore, host_cache) for link in urls]
+        if on_progress is None:
+            links = [check_link(session, link, semaphore, host_cache) for link in urls]
+        else:
+            on_progress(0, len(urls))
+            links = [check_and_count(session, link) for link in urls]
         results = await asyncio.gather(*links, return_exceptions=True)
         cleaned_results = []
         for url, result in zip(urls, results):
@@ -89,10 +104,11 @@ async def check_links(urls, host_cache=None):
         return cleaned_results
 
 
-async def broken_links(url, page=None, host_cache=None):
+async def broken_links(url, page=None, host_cache=None, on_progress=None):
     """Find broken links on the page at url.
 
     Pass page (from fetch_page) to reuse an already downloaded page instead of fetching it again.
+    on_progress(checked, total) reports how many links have been checked so far.
     """
     access = {
         "url": url,
@@ -125,7 +141,10 @@ async def broken_links(url, page=None, host_cache=None):
     absolute_links = sorted(absolute_links)[:MAX_LINKS_TO_CHECK]
 
     access["total_links"] = len(absolute_links)
-    checked_links = await check_links(absolute_links, host_cache=host_cache)
+    if on_progress is None:
+        checked_links = await check_links(absolute_links, host_cache=host_cache)
+    else:
+        checked_links = await check_links(absolute_links, host_cache=host_cache, on_progress=on_progress)
     for link in checked_links:
         if link["error"] is not None or link["status"] is None or (link["status"] >= 400 and link["status"] != 429):
             access["broken_links"].append(link)

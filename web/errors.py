@@ -15,6 +15,9 @@ error_messages = {
     "geolocation_rate_limited": "Location lookup is temporarily unavailable (rate limit).",
     "failed_to_fetch_geolocation": "Location lookup failed.",
     "invalid_ip": "Location unknown: the IP address could not be resolved.",
+    # scan overlay
+    "scan_failed": "The scan could not be completed. It will be retried on the next scheduled run.",
+    "unsafe_host": "This website address cannot be scanned.",
     # errors saved with a scan (status, certificate and links checks)
     "dns_failed": "The domain name could not be resolved.",
     "connection_failed": "Could not connect to the site.",

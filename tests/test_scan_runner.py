@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from core.scan_runner import scan_one_site
+from core.scan_status import start_scan, get_scan_status
 
 
 @pytest.fixture(autouse=True)
@@ -43,7 +44,7 @@ async def test_scan_one_site_success():
 
         await scan_one_site("https://example.com", site_id=1)
 
-        mock_analyze.assert_awaited_once_with("https://example.com", None)
+        mock_analyze.assert_awaited_once_with("https://example.com", None, progress=None)
         mock_save_scan.assert_called_once_with("https://example.com", fake_scan_data, 1)
         mock_save_links.assert_called_once_with(42, fake_scan_data["links"])
         mock_logger.error.assert_not_called()
@@ -147,4 +148,24 @@ async def test_scan_one_site_passes_last_known_geolocation_to_analyze(no_known_g
         await scan_one_site("https://example.com", site_id=7)
 
     no_known_geo.assert_called_once_with(7)
-    mock_analyze.assert_awaited_once_with("https://example.com", known)
+    mock_analyze.assert_awaited_once_with("https://example.com", known, progress=None)
+
+
+async def test_scan_one_site_reports_done_to_progress():
+    progress = start_scan(501)
+    with patch("core.scan_runner.analyze", new=AsyncMock(return_value=make_scan_data())), \
+         patch("core.scan_runner.save_scan", return_value={"success": True, "scan_id": 1, "error": None}), \
+         patch("core.scan_runner.save_links", return_value={"success": True, "error": None}):
+        await scan_one_site("https://example.com", 501, progress)
+
+    assert get_scan_status(501)["state"] == "done"
+
+
+async def test_scan_one_site_reports_failure_to_progress_when_analyze_crashes():
+    progress = start_scan(502)
+    with patch("core.scan_runner.analyze", new=AsyncMock(side_effect=RuntimeError("kaboom"))), \
+         patch("core.scan_runner.logger"):
+        await scan_one_site("https://example.com", 502, progress)
+
+    assert get_scan_status(502) | {"steps": None, "links": None} == \
+        {"state": "failed", "error": "scan_failed", "steps": None, "links": None}

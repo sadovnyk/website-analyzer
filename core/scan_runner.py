@@ -17,22 +17,26 @@ def dns_failed_scan(url):
         "number_of_links": None,
     }
 
-async def scan_one_site(url, site_id):
+async def scan_one_site(url, site_id, progress=None):
+    """Scan url and save the result. progress: an optional core.scan_status.ScanProgress."""
+    error = "scan_failed"
     try:
         host_state = await asyncio.to_thread(check_host, url)
         if host_state in ("private", "invalid"):
             logger.warning(f"Blocked scan of unsafe/private host: {url}")
+            error = "unsafe_host"
             return
 
         if host_state == "unresolved":
             scan_data = dns_failed_scan(url)
         else:
             known_geo = await asyncio.to_thread(get_last_geolocation, site_id)
-            scan_data = await analyze(url, known_geo)
+            scan_data = await analyze(url, known_geo, progress=progress)
 
         save_result = await asyncio.to_thread(save_scan, url, scan_data, site_id)
 
         if save_result["success"] is True:
+            error = None
             links_result = await asyncio.to_thread(save_links, save_result["scan_id"], scan_data["links"])
             if links_result["success"] is not True:
                 logger.error(f"Error (Mongo): {links_result['error']}")
@@ -40,5 +44,6 @@ async def scan_one_site(url, site_id):
             logger.error(f"Error (MySQL): {save_result['error']}")
     except Exception as e:
         logger.error(f"FATAL ERROR scanning {url}: {str(e)}")
-
-
+    finally:
+        if progress is not None:
+            progress.finish(error)
