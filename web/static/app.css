@@ -632,6 +632,27 @@ header {
     padding: 6px 0;
 }
 
+/* Kept after the sidebar rules above, which it overrides. */
+@media (max-width: 900px) {
+    /* In one column the panels become grid items of the layout: the short Overview goes above the
+       site cards, Recent activity stays below them. */
+    .sidebar {
+        display: contents;
+    }
+
+    .side-panel {
+        min-width: 0;
+    }
+
+    .side-panel--overview {
+        order: -1;
+    }
+
+    .stat-grid {
+        grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+    }
+}
+
 #scan-overlay {
     position: fixed;
     inset: 0;
@@ -904,6 +925,8 @@ header {
     font-size: 1.2rem;
     font-weight: 600;
     line-height: 1.2;
+    /* A long value, such as an IPv6 address, wraps instead of running out of the card. */
+    overflow-wrap: anywhere;
 }
 
 .vital-value.ok { color: var(--green-bright); }
@@ -916,6 +939,7 @@ header {
     font-size: 0.79rem;
     margin-top: 4px;
     line-height: 1.4;
+    overflow-wrap: anywhere;
 }
 
 .page-title-block {
@@ -932,7 +956,8 @@ header {
 
 .charts-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    /* min(): on a screen narrower than 300px plus padding a column must not overflow the page. */
+    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
     gap: 12px;
     margin-bottom: 28px;
 }
@@ -1023,7 +1048,8 @@ header {
 }
 
 .chart-modal-card .chart-canvas-wrap {
-    height: 360px;
+    /* Fits a phone held either way: not taller than the screen allows, not much taller than it is wide. */
+    height: min(360px, 65vh, 75vw);
 }
 
 #chart-modal {
@@ -1031,9 +1057,9 @@ header {
     inset: 0;
     background: rgba(10, 10, 12, 0.88);
     display: flex;
-    align-items: center;
-    justify-content: center;
     padding: 24px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     z-index: 200;
     opacity: 0;
     pointer-events: none;
@@ -1054,6 +1080,9 @@ header {
     padding: 24px 26px 20px;
     width: 100%;
     max-width: 780px;
+    /* margin: auto centres the card but, unlike align-items: center, lets the modal scroll to its top
+       when the card is taller than the screen. */
+    margin: auto;
     transform: scale(0.96);
     transition: transform 0.18s ease;
 }
@@ -1288,6 +1317,14 @@ details.broken-details summary::-webkit-details-marker {
     .scan-row-head { gap: 9px; }
     .broken-toggle { margin-left: 0; width: 100%; order: 10; }
     .chart-canvas-wrap { height: 190px; }
+
+    /* Two vital cards side by side on a phone, one on the narrowest screens. */
+    .vitals { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+    .vital-card { padding: 14px 14px; }
+    .vital-value { font-size: 1.08rem; }
+
+    #chart-modal { padding: 12px; }
+    .chart-modal-card { padding: 18px 16px 14px; }
 }
 
 .card {
@@ -1567,4 +1604,51 @@ input[type="text"]:focus {
 #status-filter option {
     background: #1a1a1d;
     color: #e5e5e5;
+}
+#site-search {
+    min-width: 0;
+}
+
+@media (max-width: 480px) {
+    #status-filter {
+        flex-basis: 108px;
+    }
+}
+
+/* Touch screens. */
+@media (pointer: coarse) {
+    /* iOS Safari zooms the page in on focus of any field with text smaller than 16px. */
+    #site-search,
+    #status-filter,
+    input[type="text"] {
+        font-size: 16px;
+    }
+
+    /* Tap targets of at least ~44px. */
+    .btn-view {
+        min-height: 44px;
+    }
+
+    .btn-pin {
+        min-width: 44px;
+        min-height: 44px;
+        justify-content: center;
+    }
+
+    /* The switch keeps its look; an invisible layer around it takes the taps. */
+    .toggle-switch::after {
+        content: '';
+        position: absolute;
+        inset: -10px -4px;
+    }
+
+    .chart-expand-btn {
+        width: 40px;
+        height: 40px;
+    }
+
+    .chart-modal-close {
+        width: 44px;
+        height: 44px;
+    }
 }
