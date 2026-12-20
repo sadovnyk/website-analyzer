@@ -61,6 +61,43 @@ services:
       MONGO_URI: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongodb:27017/?authSource=admin
       SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-900}
     command: [ "sh", "/app/scripts/run_scheduler.sh" ]
+  web:
+    build: .
+    container_name: analyzer-web
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    restart: always
+    env_file:
+      - .env
+    working_dir: /app
+    depends_on:
+      mysql:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    volumes:
+      - ./:/app
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      MONGO_URI: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongodb:27017/?authSource=admin
+      AUTH_REQUIRED: "1"
+    command: [ "uvicorn", "web.main:app", "--host", "0.0.0.0", "--port", "8000",
+               "--proxy-headers", "--forwarded-allow-ips", "*" ]
+    ports:
+      - "127.0.0.1:8000:8000"
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: analyzer-cloudflared
+    profiles: [ "public" ]
+    restart: always
+    # Temporary *.trycloudflare.com address (no domain needed):
+    command: tunnel --no-autoupdate --url http://web:8000
+    # With your own domain: put TUNNEL_TOKEN in .env and replace the line above with these:
+    # command: tunnel --no-autoupdate run
+    # environment:
+    #   TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on:
+      - web
 volumes:
   mysql_data:
   mongodb_data:

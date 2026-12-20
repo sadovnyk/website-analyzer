@@ -1,5 +1,7 @@
 import asyncio
 import os
+import base64
+import secrets
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 from fastapi import Request, BackgroundTasks, FastAPI, Form, Response, status
@@ -13,10 +15,8 @@ from web.errors import get_user_message, get_scan_message
 from core.security import get_normalized_url
 
 max_total_scan_links = 50
-# The site page renders this many scans in the history list; older ones load on request.
 HISTORY_PAGE_SIZE = 30
 app = FastAPI()
-# Compress HTML, CSS and JS (Turbo and Chart.js are ~200 KB each uncompressed).
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 @app.middleware("http")
@@ -26,6 +26,37 @@ async def block_cross_site_posts(request: Request, call_next):
         if origin and urlparse(origin).netloc != request.headers.get("host"):
             return Response("Cross-site request blocked", status_code=403)
     return await call_next(request)
+# Password for the whole site. Enabled when BASIC_AUTH_PASSWORD is set (in .env);
+# without it (tests, local development) the site stays open.
+BASIC_AUTH_USER = os.getenv("BASIC_AUTH_USER", "admin")
+BASIC_AUTH_PASSWORD = os.getenv("BASIC_AUTH_PASSWORD")
+
+if os.getenv("AUTH_REQUIRED") == "1" and not BASIC_AUTH_PASSWORD:
+    raise RuntimeError("Set BASIC_AUTH_PASSWORD in .env")
+
+PUBLIC_PATHS = {"/healthz"}
+
+
+def _credentials_ok(header: str) -> bool:
+    if not header.startswith("Basic "):
+        return False
+    try:
+        user, _, password = base64.b64decode(header[6:]).decode().partition(":")
+    except Exception:
+        return False
+    user_ok = secrets.compare_digest(user.encode(), BASIC_AUTH_USER.encode())
+    password_ok = secrets.compare_digest(password.encode(), BASIC_AUTH_PASSWORD.encode())
+    return user_ok and password_ok
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    if not BASIC_AUTH_PASSWORD or request.url.path in PUBLIC_PATHS:
+        return await call_next(request)
+    if _credentials_ok(request.headers.get("Authorization", "")):
+        return await call_next(request)
+    return Response("Authentication required", status_code=401,
+                    headers={"WWW-Authenticate": 'Basic realm="Website Analyzer"'})
 
 STATIC_DIR = "web/static"
 STATIC_MAX_AGE_SECONDS = 365 * 24 * 3600
