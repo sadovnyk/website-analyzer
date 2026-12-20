@@ -162,6 +162,52 @@ Logs are written to `logs/cron.log`:
 ```bash
 tail -f logs/cron.log            # Windows (PowerShell): Get-Content logs/cron.log -Wait
 ```
+## Remote access (optional)
+
+The web interface listens only on `127.0.0.1:8000` and is protected by the login and password
+from `.env` (`BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD`). Scans are always made from the IP address
+of the machine that runs the app.
+
+### Tailscale
+
+Only your own devices with Tailscale can open the app, the address does not change.
+
+**1. Install Tailscale on the machine that runs the app and sign in**
+
+- **Linux:**
+  ```bash
+  curl -fsSL https://tailscale.com/install.sh | sh
+  sudo tailscale up
+  ```
+- **Windows** (Docker Desktop): download the installer from [tailscale.com/download/windows](https://tailscale.com/download/windows),
+  run it and sign in from the Tailscale icon in the system tray.
+
+**2. Install Tailscale on the devices you will open the app from**
+
+Install the app on your phone, laptop or PC ([tailscale.com/download](https://tailscale.com/download))
+and sign in to the **same account**.
+
+**3. Enable HTTPS names**
+
+In the [Tailscale admin console](https://login.tailscale.com/admin/dns) enable **MagicDNS** and **HTTPS certificates**.
+
+**4. Share the app inside your tailnet**
+
+- **Linux:** `sudo tailscale serve --bg 8000`
+- **Windows** (PowerShell): `tailscale serve --bg 8000`
+
+**5. Open the app**
+
+Run `tailscale serve status` to see the address, e.g. `https://my-server.tail1a2b3c.ts.net`,
+and open it on any of your devices. Sign in with `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` from `.env`.
+
+> On Windows the app is available only while the PC is on and not asleep.
+
+**If the address does not open**
+
+- Make sure Tailscale shows **Connected** on that device and `tailscale status` lists the server.
+- Turn off **Secure DNS** (DNS over HTTPS) in the browser: it bypasses Tailscale and the `.ts.net` name is not found.
+- On Windows, make sure **Use Tailscale DNS settings** is enabled in the Tailscale menu.
 
 ## Troubleshooting
 

@@ -85,19 +85,6 @@ services:
                "--proxy-headers", "--forwarded-allow-ips", "*" ]
     ports:
       - "127.0.0.1:8000:8000"
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    container_name: analyzer-cloudflared
-    profiles: [ "public" ]
-    restart: always
-    # Temporary *.trycloudflare.com address (no domain needed):
-    command: tunnel --no-autoupdate --url http://web:8000
-    # With your own domain: put TUNNEL_TOKEN in .env and replace the line above with these:
-    # command: tunnel --no-autoupdate run
-    # environment:
-    #   TUNNEL_TOKEN: ${TUNNEL_TOKEN}
-    depends_on:
-      - web
 volumes:
   mysql_data:
   mongodb_data:
