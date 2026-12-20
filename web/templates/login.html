@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign in</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+          rel="stylesheet">
+    <link rel="icon" type="image/x-icon" href="{{ static_url('logo.ico') }}">
+    <link rel="apple-touch-icon" href="{{ static_url('logo.ico') }}">
+    <link rel="stylesheet" href="{{ static_url('app.css') }}" data-turbo-track="reload">
+    <script src="{{ static_url('vendor/turbo.es2017-umd.js') }}" data-turbo-track="reload" defer></script>
+    <script src="{{ static_url('page_reloader.js') }}" data-turbo-track="reload" defer></script>
+</head>
+
+<body class="page-addsite">
+<div class="card">
+    <div class="eyebrow"><span class="dot" aria-hidden="true"></span>SitePulse</div>
+    <h1 class="heading-addsite">Sign in</h1>
+    <p class="subtext">Enter your login and password to open the dashboard.</p>
+
+    {% if error %}
+    <div class="error-banner-addsite" role="alert">{{ error }}</div>
+    {% endif %}
+
+    <form action="/login" method="POST" data-turbo="false">
+        <input type="hidden" name="next" value="{{ next }}">
+
+        <label for="username">Login</label>
+        <div class="input-wrap">
+            <input type="text" id="username" name="username" value="{{ username }}"
+                   autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"
+                   required {% if not username %}autofocus{% endif %}>
+        </div>
+
+        <label for="password" class="label-spaced">Password</label>
+        <div class="input-wrap">
+            <input type="password" id="password" name="password" autocomplete="current-password"
+                   required {% if username %}autofocus{% endif %}>
+        </div>
+
+        <div class="actions">
+            <button type="submit" class="btn-addsite btn-primary">Sign in</button>
+        </div>
+    </form>
+</div>
+</body>
+</html>

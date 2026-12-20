@@ -416,6 +416,11 @@ function showToastError(message) {
                 }
             });
 
+            if (response.status === 401) {
+                // Signed out (e.g. the session expired): go to the login form, then back here.
+                window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+                return;
+            }
             if (!response.ok) {
                 throw new Error('Server Error');
             }

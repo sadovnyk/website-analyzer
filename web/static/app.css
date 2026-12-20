@@ -269,6 +269,39 @@ header {
     outline-offset: 2px;
 }
 
+.header-buttons {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.btn-logout {
+    padding: 10px 14px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-dim);
+    font-family: var(--sans), sans-serif;
+    font-weight: 600;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.btn-logout:hover {
+    background: var(--surface-2);
+    color: var(--text);
+}
+
+.btn-logout:focus-visible {
+    outline: 2px solid var(--azure);
+    outline-offset: 2px;
+}
+
+.label-spaced {
+    margin-top: 18px;
+}
+
 .dashboard-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 300px;
@@ -1447,7 +1480,8 @@ label {
     border-color: var(--azure);
 }
 
-input[type="text"] {
+input[type="text"],
+input[type="password"] {
     width: 100%;
     padding: 13px 14px 13px 34px;
     background: var(--bg);
@@ -1460,11 +1494,13 @@ input[type="text"] {
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-input[type="text"]::placeholder {
+input[type="text"]::placeholder,
+input[type="password"]::placeholder {
     color: var(--text-faint);
 }
 
-input[type="text"]:focus {
+input[type="text"]:focus,
+input[type="password"]:focus {
     border-color: var(--azure);
     box-shadow: 0 0 0 3px var(--azure-dim);
 }
@@ -1631,7 +1667,8 @@ input[type="text"]:focus {
     /* iOS Safari zooms the page in on focus of any field with text smaller than 16px. */
     #site-search,
     #status-filter,
-    input[type="text"] {
+    input[type="text"],
+    input[type="password"] {
         font-size: 16px;
     }
 

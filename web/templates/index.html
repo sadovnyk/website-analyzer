@@ -21,7 +21,14 @@
             <span class="pulse-dot" aria-hidden="true"></span>
             SitePulse
         </div>
-        <a href="/add-site" class="btn">+ Add site</a>
+        <div class="header-buttons">
+            <a href="/add-site" class="btn">+ Add site</a>
+            {% if auth_enabled() %}
+                <form action="/logout" method="POST" data-turbo="false">
+                    <button type="submit" class="btn-logout" title="Sign out">Sign out</button>
+                </form>
+            {% endif %}
+        </div>
     </header>
 
     {% if error %}
