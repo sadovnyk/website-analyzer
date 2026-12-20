@@ -1663,3 +1663,69 @@ input[type="text"]:focus {
         height: 44px;
     }
 }
+
+/* In-page confirmation dialog (page_reloader.js: setupConfirmDialog). */
+.confirm-dialog {
+    width: min(400px, calc(100vw - 32px));
+    padding: 24px 24px 20px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--sans), sans-serif;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+}
+
+.confirm-dialog[open] {
+    animation: confirm-in 0.16s ease-out;
+}
+
+.confirm-dialog::backdrop {
+    background: rgba(10, 10, 12, 0.75);
+}
+
+@keyframes confirm-in {
+    from { opacity: 0; transform: scale(0.96); }
+    to { opacity: 1; transform: scale(1); }
+}
+
+.confirm-dialog-text {
+    margin: 0 0 22px;
+    font-size: 0.95rem;
+    line-height: 1.5;
+    text-align: center;
+}
+
+.confirm-dialog-actions {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+}
+
+.confirm-dialog-actions .btn-detail {
+    justify-content: center;
+    min-width: 96px;
+}
+
+.confirm-dialog-ok {
+    color: var(--text);
+    border-color: var(--border-strong);
+}
+
+.confirm-dialog-ok.is-danger {
+    background: var(--red-dim);
+    border-color: rgba(240, 116, 104, 0.5);
+    color: var(--red-bright);
+}
+
+.confirm-dialog-ok.is-danger:hover {
+    background: rgba(240, 116, 104, 0.24);
+    color: var(--red-bright);
+}
+
+@media (max-width: 480px) {
+    .confirm-dialog-actions .btn-detail {
+        flex: 1;
+        min-height: 44px;
+    }
+}

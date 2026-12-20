@@ -509,3 +509,56 @@ function showToastError(message) {
         checkEmpty();
     });
 })();
+
+// Asks for confirmation in a dialog of the page itself instead of the browser's window.confirm. Turbo calls
+// it for every form with data-turbo-confirm="<question>"; the form may also set data-confirm-label (the
+// text of the confirm button) and data-confirm-tone="danger" (a red button).
+(function setupConfirmDialog() {
+    if (window.__confirmDialogSetup || !window.Turbo) return;
+    window.__confirmDialogSetup = true;
+
+    window.Turbo.setConfirmMethod((message, form) => new Promise((resolve) => {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'confirm-dialog';
+        dialog.setAttribute('aria-labelledby', 'confirm-dialog-text');
+
+        const text = document.createElement('p');
+        text.className = 'confirm-dialog-text';
+        text.id = 'confirm-dialog-text';
+        text.textContent = message;
+
+        const actions = document.createElement('div');
+        actions.className = 'confirm-dialog-actions';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'btn-detail';
+        cancel.textContent = 'Cancel';
+        const ok = document.createElement('button');
+        ok.type = 'button';
+        ok.className = 'btn-detail confirm-dialog-ok';
+        if (form?.dataset.confirmTone === 'danger') ok.classList.add('is-danger');
+        ok.textContent = form?.dataset.confirmLabel || 'Confirm';
+        actions.append(cancel, ok);
+        dialog.append(text, actions);
+
+        let answer = false;
+        cancel.addEventListener('click', () => dialog.close());
+        ok.addEventListener('click', () => {
+            answer = true;
+            dialog.close();
+        });
+        // A click on the dimmed backdrop lands on the <dialog> itself, outside its content.
+        dialog.addEventListener('click', (e) => {
+            if (e.target === dialog) dialog.close();
+        });
+        // Escape closes it too ("cancel" event, then "close").
+        dialog.addEventListener('close', () => {
+            dialog.remove();
+            resolve(answer);
+        });
+
+        document.body.appendChild(dialog);
+        dialog.showModal();
+        cancel.focus();   // the safe choice gets the focus, so Enter does not delete by accident
+    }));
+})();
