@@ -121,9 +121,28 @@ onPageLoad('ScanOverlay', initScanOverlay);
         return data.labels.length > MAX_POINTS_WITH_MARKERS ? 0 : radius;
     }
 
-    function baseScales(gridColor) {
+    const SCAN_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/;
+
+    // Scan times come as "YYYY-MM-DD HH:MM:SS". Written out in full they are tilted and take up half of a
+    // phone-wide chart, so the axis shows only the time when all scans are from one day, and the date over
+    // the time otherwise. The tooltip still shows the full time.
+    function shortTimeLabel(labels) {
+        const days = new Set(labels.map((label) => String(label).slice(0, 10)));
+        return function (value) {
+            const label = this.getLabelForValue(value);
+            const match = SCAN_TIME_RE.exec(label);
+            if (!match) return label;
+            const time = `${match[4]}:${match[5]}`;
+            return days.size > 1 ? [`${match[2]}-${match[3]}`, time] : time;
+        };
+    }
+
+    function baseScales(gridColor, labels) {
         return {
-            x: {grid: {color: gridColor}, ticks: {maxTicksLimit: 6}},
+            x: {
+                grid: {color: gridColor},
+                ticks: {maxTicksLimit: 6, maxRotation: 0, autoSkipPadding: 12, callback: shortTimeLabel(labels)},
+            },
         };
     }
 
@@ -169,7 +188,7 @@ onPageLoad('ScanOverlay', initScanOverlay);
                 normalized: true,
                 plugins: {legend: {display: false}},
                 scales: {
-                    ...baseScales(colors.grid),
+                    ...baseScales(colors.grid, data.labels),
                     y: {
                         min: -0.15,
                         max: 1.15,
@@ -213,7 +232,7 @@ onPageLoad('ScanOverlay', initScanOverlay);
                 normalized: true,
                 plugins: {legend: {display: false}},
                 scales: {
-                    ...baseScales(colors.grid),
+                    ...baseScales(colors.grid, data.labels),
                     y: {
                         grid: {color: colors.grid},
                         ticks: {callback: (v) => `${v}ms`},
@@ -397,6 +416,11 @@ function showToastError(message) {
                 }
             });
 
+            if (response.status === 401) {
+                // Signed out (e.g. the session expired): go to the login form, then back here.
+                window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
+                return;
+            }
             if (!response.ok) {
                 throw new Error('Server Error');
             }
@@ -489,4 +513,57 @@ function showToastError(message) {
         if (e.target.id !== "status-filter") return;
         checkEmpty();
     });
+})();
+
+// Asks for confirmation in a dialog of the page itself instead of the browser's window.confirm. Turbo calls
+// it for every form with data-turbo-confirm="<question>"; the form may also set data-confirm-label (the
+// text of the confirm button) and data-confirm-tone="danger" (a red button).
+(function setupConfirmDialog() {
+    if (window.__confirmDialogSetup || !window.Turbo) return;
+    window.__confirmDialogSetup = true;
+
+    window.Turbo.setConfirmMethod((message, form) => new Promise((resolve) => {
+        const dialog = document.createElement('dialog');
+        dialog.className = 'confirm-dialog';
+        dialog.setAttribute('aria-labelledby', 'confirm-dialog-text');
+
+        const text = document.createElement('p');
+        text.className = 'confirm-dialog-text';
+        text.id = 'confirm-dialog-text';
+        text.textContent = message;
+
+        const actions = document.createElement('div');
+        actions.className = 'confirm-dialog-actions';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'btn-detail';
+        cancel.textContent = 'Cancel';
+        const ok = document.createElement('button');
+        ok.type = 'button';
+        ok.className = 'btn-detail confirm-dialog-ok';
+        if (form?.dataset.confirmTone === 'danger') ok.classList.add('is-danger');
+        ok.textContent = form?.dataset.confirmLabel || 'Confirm';
+        actions.append(cancel, ok);
+        dialog.append(text, actions);
+
+        let answer = false;
+        cancel.addEventListener('click', () => dialog.close());
+        ok.addEventListener('click', () => {
+            answer = true;
+            dialog.close();
+        });
+        // A click on the dimmed backdrop lands on the <dialog> itself, outside its content.
+        dialog.addEventListener('click', (e) => {
+            if (e.target === dialog) dialog.close();
+        });
+        // Escape closes it too ("cancel" event, then "close").
+        dialog.addEventListener('close', () => {
+            dialog.remove();
+            resolve(answer);
+        });
+
+        document.body.appendChild(dialog);
+        dialog.showModal();
+        cancel.focus();   // the safe choice gets the focus, so Enter does not delete by accident
+    }));
 })();

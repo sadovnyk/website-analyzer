@@ -1,10 +1,12 @@
 import asyncio
 import os
-import base64
+import hashlib
+import hmac
 import secrets
+import time
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
-from fastapi import Request, BackgroundTasks, FastAPI, Form, Response, status
+from fastapi import Request, BackgroundTasks, FastAPI, Form, Query, Response, status
 from fastapi.middleware.gzip import GZipMiddleware
 from core.database import get_sites,count_sites,add_site_db,get_site,get_chart_series,get_scan_history,SITE_DETAILS_MAX_SCANS,delete_site,toggle_site_active,check_mysql_connection,check_mongo_connection, toggle_site_pin, max_active_scan_links
 from core.scan_runner import scan_one_site
@@ -26,37 +28,81 @@ async def block_cross_site_posts(request: Request, call_next):
         if origin and urlparse(origin).netloc != request.headers.get("host"):
             return Response("Cross-site request blocked", status_code=403)
     return await call_next(request)
-# Password for the whole site. Enabled when BASIC_AUTH_PASSWORD is set (in .env);
-# without it (tests, local development) the site stays open.
-BASIC_AUTH_USER = os.getenv("BASIC_AUTH_USER", "admin")
-BASIC_AUTH_PASSWORD = os.getenv("BASIC_AUTH_PASSWORD")
+# Login for the whole site, through the form at /login. Enabled when BASIC_AUTH_PASSWORD is set (in .env);
+# without it (tests, local development) the site stays open. The variables keep their names from the time
+# the site used HTTP Basic auth, so existing .env files go on working.
+AUTH_USER = os.getenv("BASIC_AUTH_USER", "admin")
+AUTH_PASSWORD = os.getenv("BASIC_AUTH_PASSWORD")
 
-if os.getenv("AUTH_REQUIRED") == "1" and not BASIC_AUTH_PASSWORD:
+if os.getenv("AUTH_REQUIRED") == "1" and not AUTH_PASSWORD:
     raise RuntimeError("Set BASIC_AUTH_PASSWORD in .env")
 
-PUBLIC_PATHS = {"/healthz"}
+SESSION_COOKIE = "sitepulse_session"
+SESSION_MAX_AGE_SECONDS = 30 * 24 * 3600
+LOGIN_FAILURE_DELAY_SECONDS = 1     # slows down guessing the password
+PUBLIC_PATHS = {"/healthz", "/login"}
+PUBLIC_PREFIXES = ("/static/",)     # the login page needs the styles
 
 
-def _credentials_ok(header: str) -> bool:
-    if not header.startswith("Basic "):
+def session_key(user, password):
+    """Key that signs the session cookie.
+
+    Derived from the login and the password, so changing either in .env signs every device out, and no
+    other secret has to be kept. PBKDF2 makes guessing the password from a stolen cookie slow.
+    """
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), b"sitepulse-session:" + user.encode(), 200_000)
+
+
+_SESSION_KEY = session_key(AUTH_USER, AUTH_PASSWORD) if AUTH_PASSWORD else None
+
+
+def _sign(expires):
+    return hmac.new(_SESSION_KEY, str(expires).encode(), hashlib.sha256).hexdigest()
+
+
+def make_session_token():
+    """Cookie value: "<expiry time>.<signature>". Nothing is stored on the server."""
+    expires = int(time.time()) + SESSION_MAX_AGE_SECONDS
+    return f"{expires}.{_sign(expires)}"
+
+
+def session_ok(token):
+    expires, _, signature = (token or "").partition(".")
+    if not expires.isdigit() or int(expires) < time.time():
         return False
-    try:
-        user, _, password = base64.b64decode(header[6:]).decode().partition(":")
-    except Exception:
-        return False
-    user_ok = secrets.compare_digest(user.encode(), BASIC_AUTH_USER.encode())
-    password_ok = secrets.compare_digest(password.encode(), BASIC_AUTH_PASSWORD.encode())
+    return hmac.compare_digest(signature, _sign(int(expires)))
+
+
+def credentials_ok(user, password):
+    user_ok = secrets.compare_digest(user.encode(), AUTH_USER.encode())
+    password_ok = secrets.compare_digest(password.encode(), AUTH_PASSWORD.encode())
     return user_ok and password_ok
 
 
+def safe_next(target):
+    """Where to go after login: only a path of this site ("//host" or "https://..." would lead elsewhere)."""
+    if not target or not target.startswith("/") or target.startswith("//") or "\\" in target:
+        return "/"
+    return target
+
+
 @app.middleware("http")
-async def require_password(request: Request, call_next):
-    if not BASIC_AUTH_PASSWORD or request.url.path in PUBLIC_PATHS:
+async def require_login(request: Request, call_next):
+    path = request.url.path
+    if not AUTH_PASSWORD or path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
         return await call_next(request)
-    if _credentials_ok(request.headers.get("Authorization", "")):
+    if session_ok(request.cookies.get(SESSION_COOKIE)):
         return await call_next(request)
-    return Response("Authentication required", status_code=401,
-                    headers={"WWW-Authenticate": 'Basic realm="Website Analyzer"'})
+
+    # Requests made by scripts (the pause switch, the scan progress) get 401: a redirect to an HTML form
+    # means nothing to them. A page opened or a form sent in the browser goes to the login form.
+    by_script = request.headers.get("x-requested-with") or (
+        request.method == "GET" and "text/html" not in request.headers.get("accept", ""))
+    if by_script:
+        return Response("Authentication required", status_code=401)
+    target = path + (f"?{request.url.query}" if request.url.query else "")
+    next_path = target if request.method == "GET" else "/"
+    return RedirectResponse(url=f"/login?next={quote(next_path, safe='/')}", status_code=303)
 
 STATIC_DIR = "web/static"
 STATIC_MAX_AGE_SECONDS = 365 * 24 * 3600
@@ -88,6 +134,7 @@ class CachedStaticFiles(StaticFiles):
 templates = Jinja2Templates(directory="web/templates")
 templates.env.globals["static_url"] = static_url
 templates.env.globals["scan_message"] = get_scan_message
+templates.env.globals["auth_enabled"] = lambda: bool(AUTH_PASSWORD)
 app.mount("/static", CachedStaticFiles(directory=STATIC_DIR), name="static")
 @app.get("/")
 async def root(request: Request):
@@ -220,3 +267,36 @@ async def pin_site(request: Request, site_id: int):
             request=request, name="index.html",
             context={"request": request, "sites": old_result["result"], "error": get_user_message(result["error"])}
         )
+
+
+@app.get("/login")
+async def login_page(request: Request, next_path: str = Query("/", alias="next")):
+    target = safe_next(next_path)
+    if not AUTH_PASSWORD or session_ok(request.cookies.get(SESSION_COOKIE)):
+        return RedirectResponse(url=target, status_code=303)
+    return templates.TemplateResponse(request=request, name="login.html",
+                                      context={"request": request, "next": target, "username": "", "error": None})
+
+
+@app.post("/login")
+async def login(request: Request, username: str = Form(""), password: str = Form(""),
+                next_path: str = Form("/", alias="next")):
+    target = safe_next(next_path)
+    if not AUTH_PASSWORD:
+        return RedirectResponse(url=target, status_code=303)
+    if not credentials_ok(username, password):
+        await asyncio.sleep(LOGIN_FAILURE_DELAY_SECONDS)
+        return templates.TemplateResponse(request=request, name="login.html", status_code=401,
+                                          context={"request": request, "next": target, "username": username,
+                                                   "error": "Wrong login or password."})
+    response = RedirectResponse(url=target, status_code=303)
+    response.set_cookie(SESSION_COOKIE, make_session_token(), max_age=SESSION_MAX_AGE_SECONDS, path="/",
+                        httponly=True, samesite="lax", secure=request.url.scheme == "https")
+    return response
+
+
+@app.post("/logout")
+async def logout():
+    response = RedirectResponse(url="/login", status_code=303)
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return response

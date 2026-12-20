@@ -201,6 +201,9 @@ In the [Tailscale admin console](https://login.tailscale.com/admin/dns) enable *
 Run `tailscale serve status` to see the address, e.g. `https://my-server.tail1a2b3c.ts.net`,
 and open it on any of your devices. Sign in with `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` from `.env`.
 
+You sign in once on each device: the session is kept for 30 days, or until you press **Sign out**.
+Changing the login or the password in `.env` signs out every device.
+
 > On Windows the app is available only while the PC is on and not asleep.
 
 **If the address does not open**

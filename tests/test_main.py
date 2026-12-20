@@ -737,3 +737,109 @@ def test_get_scan_message_translates_codes_and_keeps_other_text():
 
     assert get_scan_message("connection_error") == "Could not connect to the site."
     assert get_scan_message("some_old_code") == "some_old_code"
+
+
+# --- Login ---
+
+@pytest.fixture
+def auth_on(monkeypatch):
+    """Turns the login on with user "admin" and password "secret"; no delay after a wrong password."""
+    import web.main as main
+    monkeypatch.setattr(main, "AUTH_USER", "admin")
+    monkeypatch.setattr(main, "AUTH_PASSWORD", "secret")
+    monkeypatch.setattr(main, "_SESSION_KEY", main.session_key("admin", "secret"))
+    monkeypatch.setattr(main, "LOGIN_FAILURE_DELAY_SECONDS", 0)
+    with TestClient(app) as fresh_client:      # its own cookie jar
+        yield fresh_client
+
+
+HTML = {"Accept": "text/html,application/xhtml+xml"}
+
+
+def test_page_without_login_redirects_to_login_form(auth_on):
+    response = auth_on.get("/site/5?x=1", headers=HTML, follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login?next=/site/5%3Fx%3D1"
+    assert "www-authenticate" not in response.headers      # no browser password window
+
+
+def test_script_request_without_login_gets_401(auth_on):
+    assert auth_on.get("/site/5/scan-status", headers={"Accept": "application/json"}).status_code == 401
+    response = auth_on.post("/site/5/toggle", headers={"X-Requested-With": "XMLHttpRequest"})
+    assert response.status_code == 401
+
+
+def test_form_post_without_login_goes_to_login_form(auth_on):
+    response = auth_on.post("/site/5/delete", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/login?next=/"
+
+
+def test_login_page_and_static_files_are_open(auth_on):
+    page = auth_on.get("/login?next=/site/5", headers=HTML)
+    assert page.status_code == 200
+    assert 'name="next" value="/site/5"' in page.text
+    assert auth_on.get("/static/app.css").status_code == 200
+
+
+def test_correct_login_sets_session_cookie_and_returns_to_page(auth_on, no_sites):
+    response = auth_on.post("/login", data={"username": "admin", "password": "secret", "next": "/add-site"},
+                            follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/add-site"
+    cookie = response.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie and "max-age=2592000" in cookie
+
+    assert auth_on.get("/", headers=HTML).status_code == 200      # the cookie lets the next pages in
+
+
+@pytest.mark.parametrize("username,password", [("admin", "wrong"), ("other", "secret"), ("", "")])
+def test_wrong_login_shows_error_and_sets_no_cookie(auth_on, username, password):
+    response = auth_on.post("/login", data={"username": username, "password": password, "next": "/"})
+    assert response.status_code == 401
+    assert "Wrong login or password." in response.text
+    assert "set-cookie" not in response.headers
+
+
+@pytest.mark.parametrize("target", ["https://evil.com", "//evil.com", "/\\evil.com", "evil.com", ""])
+def test_login_never_redirects_to_another_site(auth_on, target):
+    response = auth_on.post("/login", data={"username": "admin", "password": "secret", "next": target},
+                            follow_redirects=False)
+    assert response.headers["location"] == "/"
+
+
+def test_forged_or_expired_session_cookie_is_rejected(auth_on, monkeypatch):
+    import web.main as main
+    auth_on.cookies.set(main.SESSION_COOKIE, "9999999999.deadbeef")
+    assert auth_on.get("/", headers=HTML, follow_redirects=False).status_code == 303
+
+    token = main.make_session_token()
+    monkeypatch.setattr(main.time, "time", lambda: int(token.split(".")[0]) + 1)
+    auth_on.cookies.set(main.SESSION_COOKIE, token)
+    assert auth_on.get("/", headers=HTML, follow_redirects=False).status_code == 303
+
+
+def test_session_ends_when_password_changes(auth_on, monkeypatch):
+    import web.main as main
+    token = main.make_session_token()
+    monkeypatch.setattr(main, "_SESSION_KEY", main.session_key("admin", "new password"))
+    assert not main.session_ok(token)
+
+
+def test_logout_clears_cookie(auth_on, no_sites):
+    auth_on.post("/login", data={"username": "admin", "password": "secret", "next": "/"})
+    response = auth_on.post("/logout", follow_redirects=False)
+    assert response.headers["location"] == "/login"
+    assert auth_on.get("/", headers=HTML, follow_redirects=False).status_code == 303
+
+
+def test_sign_out_button_shown_only_with_login(auth_on, no_sites):
+    assert "Sign out" not in client.get("/").text
+    auth_on.post("/login", data={"username": "admin", "password": "secret", "next": "/"})
+    assert "Sign out" in auth_on.get("/").text
+
+
+def test_without_password_site_is_open_and_login_page_redirects():
+    response = client.get("/login", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
