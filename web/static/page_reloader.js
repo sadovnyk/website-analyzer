@@ -121,9 +121,28 @@ onPageLoad('ScanOverlay', initScanOverlay);
         return data.labels.length > MAX_POINTS_WITH_MARKERS ? 0 : radius;
     }
 
-    function baseScales(gridColor) {
+    const SCAN_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/;
+
+    // Scan times come as "YYYY-MM-DD HH:MM:SS". Written out in full they are tilted and take up half of a
+    // phone-wide chart, so the axis shows only the time when all scans are from one day, and the date over
+    // the time otherwise. The tooltip still shows the full time.
+    function shortTimeLabel(labels) {
+        const days = new Set(labels.map((label) => String(label).slice(0, 10)));
+        return function (value) {
+            const label = this.getLabelForValue(value);
+            const match = SCAN_TIME_RE.exec(label);
+            if (!match) return label;
+            const time = `${match[4]}:${match[5]}`;
+            return days.size > 1 ? [`${match[2]}-${match[3]}`, time] : time;
+        };
+    }
+
+    function baseScales(gridColor, labels) {
         return {
-            x: {grid: {color: gridColor}, ticks: {maxTicksLimit: 6}},
+            x: {
+                grid: {color: gridColor},
+                ticks: {maxTicksLimit: 6, maxRotation: 0, autoSkipPadding: 12, callback: shortTimeLabel(labels)},
+            },
         };
     }
 
@@ -169,7 +188,7 @@ onPageLoad('ScanOverlay', initScanOverlay);
                 normalized: true,
                 plugins: {legend: {display: false}},
                 scales: {
-                    ...baseScales(colors.grid),
+                    ...baseScales(colors.grid, data.labels),
                     y: {
                         min: -0.15,
                         max: 1.15,
@@ -213,7 +232,7 @@ onPageLoad('ScanOverlay', initScanOverlay);
                 normalized: true,
                 plugins: {legend: {display: false}},
                 scales: {
-                    ...baseScales(colors.grid),
+                    ...baseScales(colors.grid, data.labels),
                     y: {
                         grid: {color: colors.grid},
                         ticks: {callback: (v) => `${v}ms`},
